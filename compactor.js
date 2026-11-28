@@ -1,14 +1,33 @@
 export class MessageCompactor {
   compact(messages) {
-    const messageIndex = messages.findIndex((message) => message.role !== "system");
-    if (messageIndex === -1) {
+    const firstMessageIndex = messages.findIndex(
+      (message) => message.role !== "system",
+    );
+    if (firstMessageIndex === -1) {
+      return messages;
+    }
+
+    const nextTurnIndex = messages.findIndex(
+      (message, index) =>
+        index > firstMessageIndex &&
+        message.role === "user" &&
+        !this.isToolResult(message),
+    );
+    if (nextTurnIndex === -1) {
       return messages;
     }
 
     return [
-      ...messages.slice(0, messageIndex),
-      ...messages.slice(messageIndex + 1),
+      ...messages.slice(0, firstMessageIndex),
+      ...messages.slice(nextTurnIndex),
     ];
+  }
+
+  isToolResult(message) {
+    return (
+      typeof message.content === "string" &&
+      message.content.startsWith("Tool result (")
+    );
   }
 
   shouldCompact(error) {
