@@ -1,13 +1,23 @@
 import { tools } from "./tools.js";
 
 export class ChatWithTools {
-  constructor(api, availableTools = tools) {
+  constructor(api, availableTools = tools, compactor = null) {
     if (!api || typeof api.sendMessage !== "function") {
       throw new Error("ChatWithTools requires an API with sendMessage().");
+    }
+    if (
+      compactor !== null &&
+      (typeof compactor.compact !== "function" ||
+        typeof compactor.shouldCompact !== "function")
+    ) {
+      throw new Error(
+        "ChatWithTools requires a compactor with compact() and shouldCompact().",
+      );
     }
 
     this.api = api;
     this.tools = availableTools;
+    this.compactor = compactor;
     this.toolMap = new Map(
       availableTools.map((tool) => [tool.definition.function.name, tool]),
     );
@@ -21,8 +31,35 @@ export class ChatWithTools {
     return this.api.model;
   }
 
-  sendMessage(messages, onTextDelta, requestOptions) {
-    return this.api.sendMessage(messages, onTextDelta, requestOptions);
+  async sendMessage(messages, onTextDelta, requestOptions) {
+    let requestMessages = messages;
+
+    while (true) {
+      try {
+        return await this.api.sendMessage(
+          requestMessages,
+          onTextDelta,
+          requestOptions,
+        );
+      } catch (error) {
+        if (
+          !this.compactor ||
+          !this.compactor.shouldCompact(error) ||
+          requestMessages.length <= 1
+        ) {
+          throw error;
+        }
+
+        const compactedMessages = this.compactor.compact(requestMessages);
+        if (compactedMessages.length >= requestMessages.length) {
+          throw error;
+        }
+        console.info(
+          `Compacting conversation after token/context limit error (${requestMessages.length} -> ${compactedMessages.length} messages).`,
+        );
+        requestMessages = compactedMessages;
+      }
+    }
   }
 
   getSystemPrompt() {
