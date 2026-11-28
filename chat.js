@@ -1,5 +1,3 @@
-import { createInterface } from "node:readline/promises";
-import { stdin, stdout } from "node:process";
 import { tools } from "./tools.js";
 
 export class ChatWithTools {
@@ -82,74 +80,6 @@ export class ChatWithTools {
     return typeof result === "string"
       ? result
       : (JSON.stringify(result, null, 2) ?? String(result));
-  }
-
-  async run() {
-    const readline = createInterface({ input: stdin, output: stdout });
-    const messages = [];
-
-    stdout.write(`Chat endpoint: ${this.getEndpoint()}\nType /exit to quit.\n`);
-    if (this.getModel()) {
-      stdout.write(`Chat model: ${this.getModel()}\n`);
-    }
-
-    try {
-      while (true) {
-        let input;
-        try {
-          input = (await readline.question("you> ")).trim();
-        } catch {
-          break;
-        }
-
-        if (input === "/exit" || input === "/quit") {
-          break;
-        }
-        if (!input) {
-          continue;
-        }
-        const turnMessages = [{ role: "user", content: input }];
-        try {
-          while (true) {
-            const conversation = this.createConversation(messages, turnMessages);
-            stdout.write("ai> ");
-            const reply = await this.sendMessage(
-              conversation,
-              (delta) => stdout.write(delta),
-              this.getRequestOptions(),
-            );
-            stdout.write("\n");
-
-            const toolCalls = this.getToolCalls(reply);
-            turnMessages.push(this.createAssistantMessage(reply, toolCalls));
-            if (toolCalls.length === 0) {
-              break;
-            }
-
-            const results = [];
-            for (const call of toolCalls) {
-              const toolResult = await this.executeToolCall(call);
-              const content = this.formatToolResult(toolResult);
-              stdout.write(`tool(${call.name})> ${content}\n`);
-              results.push({
-                name: call.name,
-                content,
-                call,
-              });
-            }
-            this.appendToolResults(turnMessages, results);
-          }
-
-          messages.push(...turnMessages);
-        } catch (error) {
-          stdout.write("\n");
-          const detail = error instanceof Error ? error.message : String(error);
-          stdout.write(`Error: ${detail}\n`);
-        }
-      }
-    } finally {
-      readline.close();
-    }
   }
 }
 
