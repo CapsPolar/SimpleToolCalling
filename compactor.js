@@ -1,10 +1,14 @@
 export class MessageCompactor {
   compact(messages) {
+    if (messages.length <= 1) {
+      return null;
+    }
+
     const firstMessageIndex = messages.findIndex(
       (message) => message.role !== "system",
     );
     if (firstMessageIndex === -1) {
-      return messages;
+      return null;
     }
 
     const nextTurnIndex = messages.findIndex(
@@ -14,7 +18,7 @@ export class MessageCompactor {
         !this.isToolResult(message),
     );
     if (nextTurnIndex === -1) {
-      return messages;
+      return null;
     }
 
     return [

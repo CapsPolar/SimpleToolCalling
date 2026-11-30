@@ -44,14 +44,16 @@ export class ChatWithTools {
       } catch (error) {
         if (
           !this.compactor ||
-          !this.compactor.shouldCompact(error) ||
-          requestMessages.length <= 1
+          !this.compactor.shouldCompact(error)
         ) {
           throw error;
         }
 
         const compactedMessages = this.compactor.compact(requestMessages);
-        if (compactedMessages.length >= requestMessages.length) {
+        if (
+          !Array.isArray(compactedMessages) ||
+          compactedMessages === requestMessages
+        ) {
           throw error;
         }
         console.info(
