@@ -2,7 +2,7 @@ import { LlamaAPI } from "../../../api.js";
 import { CompatibilityChatWithTools } from "../../../chat.js";
 import { ChatCLI } from "../../../cli.js";
 import { MessageCompactor } from "../../../compactor.js";
-import { tools } from "../../../tools.js";
+import { tools } from "./tools.js";
 
 const api = new LlamaAPI();
 const chat = new CompatibilityChatWithTools(
