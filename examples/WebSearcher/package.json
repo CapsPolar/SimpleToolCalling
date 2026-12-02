@@ -1,0 +1,13 @@
+{
+  "name": "websearcher",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Visible browser research agent built with SimpleToolCalling",
+  "type": "module",
+  "scripts": {
+    "start": "node src/main.js"
+  },
+  "dependencies": {
+    "playwright": "^1.55.0"
+  }
+}

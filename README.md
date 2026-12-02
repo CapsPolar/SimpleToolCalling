@@ -28,8 +28,13 @@ ollama run ministral-3:3b
 
 ### Agent examples
 
-The [FreePiolet example](./examples/FreePiolet/README.md) shows how to compose the reusable modules into an agent without importing the root `index.js` example. Add more agent examples under `examples/`.
+The examples under [examples/](./examples/) show how to compose the reusable modules into agents without importing the root `index.js` example:
+
+- [FreePiolet](./examples/FreePiolet/README.md) demonstrates coding agent with filesystem and Git tools.
+- [WebSearcher](./examples/WebSearcher/README.md) demonstrates web browsing agent automation with Playwright.
 
 ```sh
 npm --prefix examples/FreePiolet start
 ```
+
+To run WebSearcher, install its dependencies and Chromium first; see its [setup instructions](./examples/WebSearcher/README.md#setup).
