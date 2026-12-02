@@ -8,7 +8,7 @@ class WebSearcherChat extends CompatibilityChatWithTools {
   getSystemPrompt() {
     return `${super.getSystemPrompt()}
 
-You are a web researcher. Never ask for user confirmation while in between a web browsing task - instead complete the task completely`;
+You are a web researcher. Never stop or ask user confirmation/questions while in a web browsing task until you fulfil the task in that same stretch without stopping`;
   }
 }
 
