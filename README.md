@@ -23,3 +23,11 @@ For Ollama, download and run the Ministral model:
 ```sh
 ollama run ministral-3:3b
 ```
+
+### Agent examples
+
+The [FreePiolet example](./examples/FreePiolet/README.md) shows how to compose the reusable modules into an agent without importing the root `index.js` example. Add more agent examples under `examples/`.
+
+```sh
+npm --prefix examples/FreePiolet start
+```

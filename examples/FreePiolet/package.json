@@ -1,0 +1,10 @@
+{
+  "name": "freepiolet",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Example agent built with SimpleToolCalling",
+  "type": "module",
+  "scripts": {
+    "start": "node src/main.js"
+  }
+}
