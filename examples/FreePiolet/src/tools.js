@@ -1,12 +1,14 @@
 import { execFile } from "node:child_process";
+import { createReadStream } from "node:fs";
 import {
   lstat,
   realpath,
   readFile,
+  readdir,
   stat,
   writeFile,
 } from "node:fs/promises";
-import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import { promisify } from "node:util";
 
 const maxTextFileSize = 1024 * 1024;
@@ -17,15 +19,143 @@ export const tools = [
     definition: {
       type: "function",
       function: {
+        name: "list_files",
+        description:
+          "Lists only the immediate file and folder names in the specified directory. Call repeatedly to explore nested folders. Relative paths start from the current working directory; absolute paths are also accepted.",
+        parameters: {
+          type: "object",
+          properties: {
+            path: {
+              type: "string",
+              description: "Directory path, relative to the current working directory or absolute.",
+            },
+          },
+          required: ["path"],
+        },
+      },
+    },
+    executor: async ({ path }) => {
+      if (typeof path !== "string" || !path.trim()) {
+        throw new Error("list_files requires a non-empty path.");
+      }
+
+      const directoryPath = await realpath(resolve(process.cwd(), path));
+      const directoryStats = await stat(directoryPath);
+      if (!directoryStats.isDirectory()) {
+        throw new Error("list_files requires a directory path.");
+      }
+
+      const entries = await readdir(directoryPath, { withFileTypes: true });
+      const visibleEntries = entries.filter(
+        (entry) => entry.isDirectory() || entry.isFile(),
+      );
+      if (visibleEntries.length === 0) {
+        return "Directory is empty.";
+      }
+      return visibleEntries
+        .map((entry) => `${entry.isDirectory() ? "folder" : "file"}: ${entry.name}`)
+        .join("\n");
+    },
+  },
+  {
+    definition: {
+      type: "function",
+      function: {
+        name: "search_files",
+        description:
+          "Recursively searches all text files under the specified directory for the exact, case-sensitive text pattern and returns absolute paths of matching files. The pattern is treated as literal text.",
+        parameters: {
+          type: "object",
+          properties: {
+            path: {
+              type: "string",
+              description: "Directory to search, relative to the current working directory or absolute.",
+            },
+            pattern: {
+              type: "string",
+              description: "Exact text to find in file contents.",
+            },
+          },
+          required: ["path", "pattern"],
+        },
+      },
+    },
+    executor: async ({ path, pattern }) => {
+      if (typeof path !== "string" || !path.trim()) {
+        throw new Error("search_files requires a non-empty path.");
+      }
+      if (typeof pattern !== "string" || !pattern) {
+        throw new Error("search_files requires a non-empty pattern.");
+      }
+
+      const searchDirectory = await realpath(resolve(process.cwd(), path));
+      const searchDirectoryStats = await stat(searchDirectory);
+      if (!searchDirectoryStats.isDirectory()) {
+        throw new Error("search_files requires a directory path.");
+      }
+
+      const patternBytes = Buffer.from(pattern, "utf8");
+      const matches = [];
+      const directories = [searchDirectory];
+
+      while (directories.length > 0) {
+        const directoryPath = directories.pop();
+        const entries = await readdir(directoryPath, { withFileTypes: true });
+        for (const entry of entries) {
+          const entryPath = resolve(directoryPath, entry.name);
+          if (entry.isDirectory()) {
+            directories.push(entryPath);
+          } else if (entry.isFile()) {
+            let overlap = Buffer.alloc(0);
+            let foundPattern = false;
+
+            for await (const chunk of createReadStream(entryPath)) {
+              if (chunk.includes(0)) {
+                foundPattern = false;
+                break;
+              }
+
+              const searchable = overlap.length
+                ? Buffer.concat([overlap, chunk])
+                : chunk;
+              if (searchable.indexOf(patternBytes) !== -1) {
+                foundPattern = true;
+              }
+
+              const overlapLength = Math.min(
+                patternBytes.length - 1,
+                searchable.length,
+              );
+              overlap = searchable.subarray(
+                searchable.length - overlapLength,
+              );
+            }
+
+            if (foundPattern) {
+              matches.push(entryPath);
+            }
+          }
+        }
+      }
+
+      return matches.length > 0
+        ? matches.sort().join("\n")
+        : "No files matched the pattern.";
+    },
+  },
+  {
+    definition: {
+      type: "function",
+      function: {
         name: "read_text_file",
         description:
-          "Reads a UTF-8 text file up to 1 MiB from within the FreePiolet directory. Provide a relative path.",
+          "Reads the full contents of a UTF-8 text file up to 1 MiB. Relative paths start from the current working directory; absolute paths are also accepted.",
         parameters: {
           type: "object",
           properties: {
             filePath: {
               type: "string",
-              description: "Path to a text file relative to the FreePiolet directory.",
+              description: "Path to a text file, relative to the current working directory or absolute.",
             },
           },
           required: ["filePath"],
@@ -36,37 +166,8 @@ export const tools = [
       if (typeof filePath !== "string" || !filePath.trim()) {
         throw new Error("read_text_file requires a non-empty filePath.");
       }
-      if (isAbsolute(filePath)) {
-        throw new Error(
-          "read_text_file requires a path relative to the FreePiolet directory.",
-        );
-      }
 
-      const projectDirectory = await realpath(process.cwd());
-      const resolvedPath = resolve(projectDirectory, filePath);
-      const relativePath = relative(projectDirectory, resolvedPath);
-      const parentPath = `..${process.platform === "win32" ? "\\" : "/"}`;
-      if (
-        !relativePath ||
-        relativePath === ".." ||
-        relativePath.startsWith(parentPath)
-      ) {
-        throw new Error(
-          "read_text_file can only read files inside the FreePiolet directory.",
-        );
-      }
-
-      const actualPath = await realpath(resolvedPath);
-      const actualRelativePath = relative(projectDirectory, actualPath);
-      if (
-        !actualRelativePath ||
-        actualRelativePath === ".." ||
-        actualRelativePath.startsWith(parentPath)
-      ) {
-        throw new Error(
-          "read_text_file can only read files inside the FreePiolet directory.",
-        );
-      }
+      const actualPath = await realpath(resolve(process.cwd(), filePath));
 
       const fileStats = await stat(actualPath);
       if (!fileStats.isFile()) {
@@ -93,13 +194,13 @@ export const tools = [
       function: {
         name: "write_text_file",
         description:
-          "Creates or overwrites a UTF-8 text file within the FreePiolet directory. Provide a relative path and the full text content. The parent directory must already exist.",
+          "Creates or overwrites a UTF-8 text file at the specified path. Provide the full text content. Relative paths start from the current working directory; absolute paths are also accepted. The parent directory must already exist.",
         parameters: {
           type: "object",
           properties: {
             filePath: {
               type: "string",
-              description: "Path to a text file relative to the FreePiolet directory.",
+              description: "Path to a text file, relative to the current working directory or absolute.",
             },
             content: {
               type: "string",
@@ -117,25 +218,7 @@ export const tools = [
       if (typeof content !== "string") {
         throw new Error("write_text_file requires content as a string.");
       }
-      if (isAbsolute(filePath)) {
-        throw new Error(
-          "write_text_file requires a path relative to the FreePiolet directory.",
-        );
-      }
-
-      const projectDirectory = await realpath(process.cwd());
-      const resolvedPath = resolve(projectDirectory, filePath);
-      const relativePath = relative(projectDirectory, resolvedPath);
-      const parentPath = `..${process.platform === "win32" ? "\\" : "/"}`;
-      if (
-        !relativePath ||
-        relativePath === ".." ||
-        relativePath.startsWith(parentPath)
-      ) {
-        throw new Error(
-          "write_text_file can only write files inside the FreePiolet directory.",
-        );
-      }
+      const resolvedPath = resolve(process.cwd(), filePath);
 
       let actualParentPath;
       try {
@@ -145,19 +228,6 @@ export const tools = [
           return `Error: Cannot write "${filePath}" because its parent directory does not exist or is not a directory. Create the directory first, then retry.`;
         }
         throw error;
-      }
-
-      const actualParentRelativePath = relative(
-        projectDirectory,
-        actualParentPath,
-      );
-      if (
-        actualParentRelativePath === ".." ||
-        actualParentRelativePath.startsWith(parentPath)
-      ) {
-        throw new Error(
-          "write_text_file can only write files inside the FreePiolet directory.",
-        );
       }
 
       const actualPath = resolve(actualParentPath, basename(resolvedPath));
