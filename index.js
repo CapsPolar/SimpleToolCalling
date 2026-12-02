@@ -1,6 +1,6 @@
 import { LlamaAPI, OllamaAPI } from "./api.js";
 import { CompatibilityChatWithTools } from "./chat.js";
-import { ChatCLI } from "./cli.js";
+import { MarkdownChatCLI } from "./cli.js";
 import { TreeCompactor } from "./compactor.js";
 import { tools } from "./tools.js";
 
@@ -10,7 +10,7 @@ const chat = new CompatibilityChatWithTools(
   tools,
   new TreeCompactor(),
 ); // Use ToolSupportingModelChatWithTools for native tool calling.
-const cli = new ChatCLI(chat);
+const cli = new MarkdownChatCLI(chat);
 
 cli.run().catch((error) => {
   const detail = error instanceof Error ? error.message : String(error);
