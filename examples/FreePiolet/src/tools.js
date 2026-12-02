@@ -12,6 +12,8 @@ import { basename, dirname, resolve } from "node:path";
 import { promisify } from "node:util";
 
 const maxTextFileSize = 1024 * 1024;
+const coAuthorTrailer =
+  "Co-authored-by: FreePiolet <freepiolet@users.noreply.github.com>";
 const execGit = promisify(execFile);
 
 export const tools = [
@@ -254,7 +256,7 @@ export const tools = [
       function: {
         name: "git_commit",
         description:
-          "Stages all changes in the current Git repository and creates a commit with the provided message and body.",
+          "Stages all changes in the current Git repository and creates a commit with the provided message and body. Adds FreePiolet as a co-author.",
         parameters: {
           type: "object",
           properties: {
@@ -294,9 +296,14 @@ export const tools = [
 
         await execGit("git", ["add", "--all"], { cwd: repositoryRoot });
         changesStaged = true;
+        const commitBody = body
+          .split(/\r?\n/)
+          .some((line) => line.trim() === coAuthorTrailer)
+          ? body
+          : `${body.trimEnd()}${body.trimEnd() ? "\n\n" : ""}${coAuthorTrailer}`;
         const { stdout, stderr } = await execGit(
           "git",
-          ["commit", "-m", message, "-m", body],
+          ["commit", "-m", message, "-m", commitBody],
           { cwd: repositoryRoot },
         );
         return `Git commit created successfully.\n${stdout.trim() || stderr.trim()}`;
