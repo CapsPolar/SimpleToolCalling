@@ -181,31 +181,6 @@ const clickElement = async ({ selector }) => {
   return await describePage(activePage);
 };
 
-const clickAt = async ({ x, y }) => {
-  if (
-    typeof x !== "number" ||
-    !Number.isFinite(x) ||
-    typeof y !== "number" ||
-    !Number.isFinite(y)
-  ) {
-    throw new Error("click_at requires finite numeric x and y coordinates.");
-  }
-
-  const activePage = requireOpenPage();
-  const viewport = activePage.viewportSize();
-  if (
-    !viewport ||
-    x < 0 ||
-    y < 0 ||
-    x >= viewport.width ||
-    y >= viewport.height
-  ) {
-    throw new Error("click_at coordinates must be inside the browser viewport.");
-  }
-  await activePage.mouse.click(x, y);
-  return await describePage(activePage);
-};
-
 const scrollPage = async ({ direction, pixels = 600 }) => {
   if (!["up", "down"].includes(direction)) {
     throw new Error('scroll_page direction must be "up" or "down".');
@@ -225,17 +200,6 @@ const scrollPage = async ({ direction, pixels = 600 }) => {
     direction === "down" ? pixels : -pixels,
   );
   return await describePage(activePage);
-};
-
-const closeBrowser = async () => {
-  if (!browser) {
-    return "Browser is not open.";
-  }
-  await browser.close();
-  browser = undefined;
-  page = undefined;
-  controlReferences.clear();
-  return "Browser closed.";
 };
 
 const makeTool = (name, description, properties, required, executor) => ({
@@ -328,22 +292,6 @@ export const tools = [
     clickElement,
   ),
   makeTool(
-    "click_at",
-    "Click a point in the visible browser viewport using screen coordinates, then return the current page contents.",
-    {
-      x: {
-        type: "number",
-        description: "Horizontal coordinate within the browser viewport.",
-      },
-      y: {
-        type: "number",
-        description: "Vertical coordinate within the browser viewport.",
-      },
-    },
-    ["x", "y"],
-    clickAt,
-  ),
-  makeTool(
     "scroll_page",
     "Scroll the current page up or down by a number of pixels, then return the visible page text.",
     {
@@ -358,12 +306,5 @@ export const tools = [
     },
     ["direction"],
     scrollPage,
-  ),
-  makeTool(
-    "close_browser",
-    "Close the visible browser and its current page.",
-    {},
-    [],
-    closeBrowser,
   ),
 ];

@@ -1,6 +1,6 @@
 # WebSearcher example
 
-WebSearcher is an agent example that opens a URL in a visible Chromium browser and uses Playwright to inspect and interact with the page. It can read the current page, list visible controls with labels and references, fill and submit fields, click a CSS selector or screen coordinate, scroll, and close the browser.
+WebSearcher is an agent example that opens a URL in a visible Chromium browser and uses Playwright to inspect and interact with the page. It can read the current page, list visible controls with labels and references, fill and submit fields, click page controls, and scroll.
 
 ## Setup
 
