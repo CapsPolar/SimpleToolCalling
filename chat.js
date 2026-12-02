@@ -196,7 +196,8 @@ export class CompatibilityChatWithTools extends ChatWithTools {
 ${toolDescriptions}
 
 When calling a tool, include JSON like:
-{"name": "tool_name", "parameters": { ... }}`;
+{"name": "tool_name", "parameters": { ... }}
+For a tool with no parameters, use an empty parameters object: {"name": "tool_name", "parameters": {}}.`;
   }
 
   escapeRegex(str) {
@@ -268,12 +269,17 @@ When calling a tool, include JSON like:
         "g",
       ),
     );
+    const noArgumentCalls = [
+      ...reply.matchAll(
+        new RegExp(`\\{\\s*"name"\\s*:\\s*"(${names})"\\s*\\}`, "g"),
+      ),
+    ].map(([, name]) => ({ name, arguments: {} }));
     const tagCalls = this.parseToolCallsWithPattern(
       reply,
       new RegExp(`\\[TOOL_CALLS\\]\\s*(${names})\\s*\\[ARGS\\]\\s*\\{`, "g"),
     );
 
-    return [...jsonCalls, ...tagCalls];
+    return [...jsonCalls, ...tagCalls, ...noArgumentCalls];
   }
 
   getToolCalls(reply) {
