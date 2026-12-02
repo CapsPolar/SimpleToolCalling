@@ -11,5 +11,7 @@
   "author": "",
   "license": "ISC",
   "type": "module",
-  "dependencies": {}
+  "dependencies": {
+    "streaming-markdown": "^0.2.15"
+  }
 }
