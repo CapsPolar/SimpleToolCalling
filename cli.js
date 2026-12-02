@@ -48,6 +48,16 @@ export class ChatCLI {
               conversation,
               (delta) => stdout.write(delta),
               this.chat.getRequestOptions(),
+              (compactedMessages) => {
+                messages.splice(
+                  0,
+                  messages.length,
+                  ...compactedMessages.filter(
+                    (message) => message.role !== "system",
+                  ),
+                );
+                turnMessages.length = 0;
+              },
             );
             stdout.write("\n");
 

@@ -31,35 +31,61 @@ export class ChatWithTools {
     return this.api.model;
   }
 
-  async sendMessage(messages, onTextDelta, requestOptions) {
+  async sendMessage(messages, onTextDelta, requestOptions, onCompaction) {
     let requestMessages = messages;
+    let compactionAttempts = 0;
 
     while (true) {
       try {
-        return await this.api.sendMessage(
+        const reply = await this.api.sendMessage(
           requestMessages,
           onTextDelta,
           requestOptions,
         );
+        if (compactionAttempts > 0) {
+          console.info(
+            `[compaction] Retry succeeded after ${compactionAttempts} compaction attempt(s).`,
+          );
+        }
+        return reply;
       } catch (error) {
         if (
           !this.compactor ||
           !this.compactor.shouldCompact(error)
         ) {
+          if (compactionAttempts > 0) {
+            const detail =
+              error instanceof Error ? error.message : String(error);
+            console.error(`[compaction] Retry failed: ${detail}`);
+          }
           throw error;
         }
 
-        const compactedMessages = this.compactor.compact(requestMessages);
+        console.info(
+          "[compaction] Context-limit error detected; starting history summary.",
+        );
+        const compactedMessages = await this.compactor.compact(
+          requestMessages,
+          this.api,
+        );
         if (
           !Array.isArray(compactedMessages) ||
-          compactedMessages === requestMessages
+          compactedMessages === requestMessages ||
+          JSON.stringify(compactedMessages).length >=
+            JSON.stringify(requestMessages).length
         ) {
+          console.error(
+            "[compaction] No smaller history was produced; returning the original context-limit error.",
+          );
           throw error;
         }
-        console.info(
-          `Compacting conversation after token/context limit error (${requestMessages.length} -> ${compactedMessages.length} messages).`,
-        );
+        messages.splice(0, messages.length, ...compactedMessages);
         requestMessages = compactedMessages;
+        compactionAttempts++;
+        console.info(
+          `[compaction] Replaced request history with ${compactedMessages.length} message(s); retrying request.`,
+        );
+        onCompaction?.(compactedMessages);
       }
     }
   }
