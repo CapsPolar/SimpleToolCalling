@@ -1,6 +1,6 @@
 import { LlamaAPI } from "../../../api.js";
 import { CompatibilityChatWithTools } from "../../../chat.js";
-import { ChatCLI } from "../../../cli.js";
+import { ChatCLI, MarkdownChatCLI } from "../../../cli.js";
 import { ChunkCompactor, TreeCompactor } from "../../../compactor.js";
 import { tools } from "./tools.js";
 
@@ -10,7 +10,7 @@ const chat = new CompatibilityChatWithTools(
   tools,
   new ChunkCompactor(),
 );
-const cli = new ChatCLI(chat);
+const cli = new MarkdownChatCLI(chat);
 
 cli.run().catch((error) => {
   const detail = error instanceof Error ? error.message : String(error);
