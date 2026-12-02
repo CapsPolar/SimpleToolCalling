@@ -66,9 +66,9 @@ export const tools = [
     definition: {
       type: "function",
       function: {
-        name: "search_files",
+        name: "search_file_contents",
         description:
-          "Recursively searches all text files under the specified directory for the exact, case-sensitive text pattern and returns absolute paths of matching files. The pattern is treated as literal text.",
+          "Searches file contents recursively under the specified directory for an exact, case-sensitive text pattern and returns absolute paths of matching files. Use this to find text inside files, not to find files by name. The pattern is treated as literal text.",
         parameters: {
           type: "object",
           properties: {
@@ -87,16 +87,16 @@ export const tools = [
     },
     executor: async ({ path, pattern }) => {
       if (typeof path !== "string" || !path.trim()) {
-        throw new Error("search_files requires a non-empty path.");
+        throw new Error("search_file_contents requires a non-empty path.");
       }
       if (typeof pattern !== "string" || !pattern) {
-        throw new Error("search_files requires a non-empty pattern.");
+        throw new Error("search_file_contents requires a non-empty pattern.");
       }
 
       const searchDirectory = await realpath(resolve(process.cwd(), path));
       const searchDirectoryStats = await stat(searchDirectory);
       if (!searchDirectoryStats.isDirectory()) {
-        throw new Error("search_files requires a directory path.");
+        throw new Error("search_file_contents requires a directory path.");
       }
 
       const patternBytes = Buffer.from(pattern, "utf8");
@@ -145,7 +145,65 @@ export const tools = [
 
       return matches.length > 0
         ? matches.sort().join("\n")
-        : "No files matched the pattern.";
+        : "No files matched the content pattern.";
+    },
+  },
+  {
+    definition: {
+      type: "function",
+      function: {
+        name: "search_files_by_name",
+        description:
+          "Finds files recursively under the specified directory whose file names contain the exact, case-sensitive pattern. Returns absolute paths. Use this to find a file by name, not to search inside file contents.",
+        parameters: {
+          type: "object",
+          properties: {
+            path: {
+              type: "string",
+              description: "Directory to search, relative to the current working directory or absolute.",
+            },
+            pattern: {
+              type: "string",
+              description: "Exact, case-sensitive text contained in the file name.",
+            },
+          },
+          required: ["path", "pattern"],
+        },
+      },
+    },
+    executor: async ({ path, pattern }) => {
+      if (typeof path !== "string" || !path.trim()) {
+        throw new Error("search_files_by_name requires a non-empty path.");
+      }
+      if (typeof pattern !== "string" || !pattern) {
+        throw new Error("search_files_by_name requires a non-empty pattern.");
+      }
+
+      const searchDirectory = await realpath(resolve(process.cwd(), path));
+      const searchDirectoryStats = await stat(searchDirectory);
+      if (!searchDirectoryStats.isDirectory()) {
+        throw new Error("search_files_by_name requires a directory path.");
+      }
+
+      const matches = [];
+      const directories = [searchDirectory];
+
+      while (directories.length > 0) {
+        const directoryPath = directories.pop();
+        const entries = await readdir(directoryPath, { withFileTypes: true });
+        for (const entry of entries) {
+          const entryPath = resolve(directoryPath, entry.name);
+          if (entry.isDirectory()) {
+            directories.push(entryPath);
+          } else if (entry.isFile() && entry.name.includes(pattern)) {
+            matches.push(entryPath);
+          }
+        }
+      }
+
+      return matches.length > 0
+        ? matches.sort().join("\n")
+        : "No files matched the file-name pattern.";
     },
   },
   {
