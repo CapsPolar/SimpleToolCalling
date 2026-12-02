@@ -12,10 +12,10 @@ The code itself is the configuration. The example tools in `tools.js` include th
 ### AI engines
 The app supports local Llama.cpp and Ollama models. Select the matching API (`LlamaAPI` or `OllamaAPI`) in `index.js`.
 
-For Llama.cpp, start the server with the command in `run-llama.sh`:
+For Llama.cpp, start the server with:
 
 ```sh
-bash run-llama.sh
+~/.llama-app/llama serve -m ~/Downloads/Ministral-3-8B-Instruct-2512-Q4_K_M.gguf --mmproj ~/Downloads/Ministral-3-8B-Instruct-2512-BF16-mmproj.gguf --port 8080 -np 1
 ```
 
 For Ollama, download and run the Ministral model:
