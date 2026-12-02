@@ -2,10 +2,13 @@ import { execFile } from "node:child_process";
 import { createReadStream } from "node:fs";
 import {
   lstat,
+  mkdir,
   realpath,
   readFile,
   readdir,
+  rm,
   stat,
+  unlink,
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, resolve } from "node:path";
@@ -248,6 +251,121 @@ export const tools = [
 
       await writeFile(actualPath, content, "utf8");
       return `Successfully wrote ${content.length} characters to "${filePath}".`;
+    },
+  },
+  {
+    definition: {
+      type: "function",
+      function: {
+        name: "create_directory",
+        description:
+          "Creates a directory at the specified path, including missing parent directories. Relative paths start from the current working directory; absolute paths are also accepted.",
+        parameters: {
+          type: "object",
+          properties: {
+            path: {
+              type: "string",
+              description: "Directory path, relative to the current working directory or absolute.",
+            },
+          },
+          required: ["path"],
+        },
+      },
+    },
+    executor: async ({ path }) => {
+      if (typeof path !== "string" || !path.trim()) {
+        throw new Error("create_directory requires a non-empty path.");
+      }
+
+      const directoryPath = resolve(process.cwd(), path);
+      await mkdir(directoryPath, { recursive: true });
+      return `Successfully created directory "${path}".`;
+    },
+  },
+  {
+    definition: {
+      type: "function",
+      function: {
+        name: "delete_file",
+        description:
+          "Deletes a regular, non-symlink file at the specified path. Relative paths start from the current working directory; absolute paths are also accepted.",
+        parameters: {
+          type: "object",
+          properties: {
+            filePath: {
+              type: "string",
+              description: "Path to the file to delete, relative to the current working directory or absolute.",
+            },
+          },
+          required: ["filePath"],
+        },
+      },
+    },
+    executor: async ({ filePath, path }) => {
+      filePath ??= path;
+      if (typeof filePath !== "string" || !filePath.trim()) {
+        throw new Error("delete_file requires a non-empty filePath.");
+      }
+
+      const filePathResolved = resolve(process.cwd(), filePath);
+      let fileStats;
+      try {
+        fileStats = await lstat(filePathResolved);
+      } catch (error) {
+        if (error.code === "ENOENT") {
+          throw new Error(`delete_file could not find "${filePath}".`);
+        }
+        throw error;
+      }
+      if (!fileStats.isFile()) {
+        throw new Error("delete_file requires a regular, non-symlink file.");
+      }
+
+      await unlink(filePathResolved);
+      return `Successfully deleted file "${filePath}".`;
+    },
+  },
+  {
+    definition: {
+      type: "function",
+      function: {
+        name: "delete_folder",
+        description:
+          "Deletes a directory and all of its contents. Relative paths start from the current working directory; absolute paths are also accepted.",
+        parameters: {
+          type: "object",
+          properties: {
+            folderPath: {
+              type: "string",
+              description: "Path to the folder to delete, relative to the current working directory or absolute.",
+            },
+          },
+          required: ["folderPath"],
+        },
+      },
+    },
+    executor: async ({ folderPath, path }) => {
+      folderPath ??= path;
+      if (typeof folderPath !== "string" || !folderPath.trim()) {
+        throw new Error("delete_folder requires a non-empty folderPath.");
+      }
+
+      const folderPathResolved = resolve(process.cwd(), folderPath);
+      let folderStats;
+      try {
+        folderStats = await lstat(folderPathResolved);
+      } catch (error) {
+        if (error.code === "ENOENT") {
+          throw new Error(`delete_folder could not find "${folderPath}".`);
+        }
+        throw error;
+      }
+      if (!folderStats.isDirectory()) {
+        throw new Error("delete_folder requires a directory, not a file or symlink.");
+      }
+
+      await rm(folderPathResolved, { recursive: true });
+      return `Successfully deleted folder "${folderPath}".`;
     },
   },
   {
