@@ -4,7 +4,7 @@ Tiny LLM can actually work as agent, they just can't handle the bloat of MCP sta
 ### Quick start
 Have Node.js installed, start one of the supported AI engines below, then run `npm start` from the project root.
 
-The entry point configures a message compactor. If the API reports a token or context limit error, the compactor summarizes the conversation history in bounded chunks using the configured model, then combines those summaries into a concise history message. The system prompt is kept separate, the summarized history replaces the old history for future turns, and the request is retried.
+The entry point configures a `TreeCompactor`. If the API reports a token or context limit error, it summarizes the conversation history in bounded chunks, then combines those summaries through further model passes into one concise history message. Alternatively, use `ChunkCompactor` from `compactor.js` to summarize the original chunks once and programmatically join those summaries with a separator into one history message. Both strategies preserve system prompts, replace the old history, and retry the request. `MessageCompactor` remains available as an alias of `TreeCompactor`.
 
 ### Configuration
 The code itself is the configuration. The example tools in `tools.js` include the current time and reading UTF-8 text files (relative to the project directory, up to 1 MiB). Choose Ollama or Llama.cpp in `index.js`; their default endpoints and model are set in `api.js`. Add your custom tools to tools.js to add more tools.

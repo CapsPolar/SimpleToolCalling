@@ -1,14 +1,14 @@
 import { LlamaAPI, OllamaAPI } from "./api.js";
 import { CompatibilityChatWithTools } from "./chat.js";
 import { ChatCLI } from "./cli.js";
-import { MessageCompactor } from "./compactor.js";
+import { TreeCompactor } from "./compactor.js";
 import { tools } from "./tools.js";
 
 const api = new OllamaAPI(); // use OllamaAPI() for Ollama endpoint
 const chat = new CompatibilityChatWithTools(
   api,
   tools,
-  new MessageCompactor(),
+  new TreeCompactor(),
 ); // Use ToolSupportingModelChatWithTools for native tool calling.
 const cli = new ChatCLI(chat);
 
