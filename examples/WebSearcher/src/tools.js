@@ -113,8 +113,8 @@ const getControlDelta = (previous, current) => {
     sections.push(`Changed:\n${JSON.stringify(changed, null, 2)}`);
   }
   return sections.length
-    ? `Visible control changes since the previous inspection:\n${sections.join("\n")}`
-    : "No visible control changes since the previous inspection.";
+    ? `Visible control changes since the previous browser result:\n${sections.join("\n")}`
+    : "No visible control changes since the previous browser result.";
 };
 
 const getViewportVisibleIndexes = (elements) => {
@@ -309,6 +309,7 @@ const describePage = async (activePage) => {
     : getTextDelta(previousPageText, displayedText);
   previousPageUrl = url;
   previousPageText = displayedText;
+  const controlDescription = await describeControls(activePage);
 
   let textDescription;
   if (isInitialSnapshot) {
@@ -332,6 +333,8 @@ const describePage = async (activePage) => {
     `Viewport: ${viewport.width}x${viewport.height}; scroll position: ${viewport.scrollX}, ${viewport.scrollY}`,
     "",
     textDescription,
+    "",
+    controlDescription,
   ].join("\n");
 };
 
@@ -364,10 +367,7 @@ const openUrl = async ({ url }) => {
   return `${response ? `HTTP status: ${response.status()}\n` : ""}${pageDetails}`;
 };
 
-const readPage = async () => describePage(requireOpenPage());
-
-const inspectControls = async () => {
-  const activePage = requireOpenPage();
+const describeControls = async (activePage) => {
   const currentUrl = activePage.url();
   if (previousControlsUrl !== currentUrl) {
     controlReferences.clear();
@@ -449,7 +449,7 @@ const useControl = async ({ ref, action, value, key }) => {
   const reference = requireString(ref, "use_control");
   if (!controlReferences.has(reference)) {
     throw new Error(
-      `Unknown or stale control reference "${reference}". Call inspect_controls first.`,
+      `Unknown or stale control reference "${reference}". Use scroll_page to refresh the visible controls and their references.`,
     );
   }
   if (!["click", "fill", "press"].includes(action)) {
@@ -464,7 +464,7 @@ const useControl = async ({ ref, action, value, key }) => {
   if ((await locator.count()) !== 1 || visibleIndexes[0] !== 0) {
     controlReferences.delete(reference);
     throw new Error(
-      `Control "${reference}" is no longer visible in the viewport. Call inspect_controls again.`,
+      `Control "${reference}" is no longer visible in the viewport. Call scroll_page to refresh visible controls.`,
     );
   }
 
@@ -484,35 +484,18 @@ const useControl = async ({ ref, action, value, key }) => {
   return await describePage(activePage);
 };
 
-const clickElement = async ({ selector }) => {
-  const input = requireString(selector, "click_element");
-  const activePage = requireOpenPage();
-  const locator = activePage.locator(input);
-  const visibleIndexes = await locator.evaluateAll(getViewportVisibleIndexes);
-  if (visibleIndexes.length === 0) {
-    throw new Error("click_element did not match an element in the viewport.");
-  }
-  await locator.nth(visibleIndexes[0]).click({ timeout: 10_000 });
-  return await describePage(activePage);
-};
-
-const scrollPage = async ({ direction, pixels = 600 }) => {
+const scrollPage = async ({ direction = "down" }) => {
   if (!["up", "down"].includes(direction)) {
     throw new Error('scroll_page direction must be "up" or "down".');
   }
-  if (
-    typeof pixels !== "number" ||
-    !Number.isInteger(pixels) ||
-    pixels < 1 ||
-    pixels > 2_000
-  ) {
-    throw new Error("scroll_page pixels must be an integer from 1 to 2000.");
-  }
 
   const activePage = requireOpenPage();
+  const scrollDistance = await activePage.evaluate(() =>
+    Math.max(1, Math.round(window.innerHeight * 0.85)),
+  );
   await activePage.mouse.wheel(
     0,
-    direction === "down" ? pixels : -pixels,
+    direction === "down" ? scrollDistance : -scrollDistance,
   );
   await activePage.waitForTimeout(100);
   return await describePage(activePage);
@@ -547,7 +530,7 @@ const makeTool = (name, description, properties, required, executor) => ({
 export const tools = [
   makeTool(
     "open_url",
-    "Open an HTTP(S) URL in the visible browser and return the page title, URL, status, and an initial snapshot of visible viewport text. Later page results contain only text changes.",
+    "Open an HTTP(S) URL in the visible browser and return the page title, URL, status, visible viewport text, and visible interactive controls. Later browser actions return only changes to visible text and controls.",
     {
       url: {
         type: "string",
@@ -558,26 +541,12 @@ export const tools = [
     openUrl,
   ),
   makeTool(
-    "read_page",
-    "Read the title, current URL, and changes to text currently visible in the viewport since the previous page result.",
-    {},
-    [],
-    readPage,
-  ),
-  makeTool(
-    "inspect_controls",
-    "Report the initial list or changes to interactive controls currently visible in the viewport, including stable references, labels, types, placeholders, names, current values, and disabled states. References remain valid across actions while the same controls stay visible. Call again after an action or when the page changes.",
-    {},
-    [],
-    inspectControls,
-  ),
-  makeTool(
     "use_control",
-    "Act on a control reference returned by inspect_controls: click it, fill a text field, or press a keyboard key such as Enter. References stay stable while their controls remain visible; reinspect to learn about control changes.",
+    "Act on a currently visible control reference returned by open_url or a previous browser action: click it, fill a text field, or press a keyboard key such as Enter. Each action returns changes to visible page text and controls. References stay stable while their controls remain visible.",
     {
       ref: {
         type: "string",
-        description: "Control reference returned by inspect_controls.",
+        description: "Control reference returned by open_url or a previous browser action.",
       },
       action: {
         type: "string",
@@ -596,31 +565,15 @@ export const tools = [
     useControl,
   ),
   makeTool(
-    "click_element",
-    "Click the first currently visible page element matching a CSS selector, then return only changes to the resulting viewport text.",
-    {
-      selector: {
-        type: "string",
-        description: "CSS selector for the element to click.",
-      },
-    },
-    ["selector"],
-    clickElement,
-  ),
-  makeTool(
     "scroll_page",
-    "Scroll the current page up or down by a number of pixels, then return only changes to viewport text.",
+    "Scroll the current page by about 85% of the viewport height and return changes to visible text and controls. Direction defaults to down; use up to revisit the previous area.",
     {
       direction: {
         type: "string",
         enum: ["up", "down"],
       },
-      pixels: {
-        type: "integer",
-        description: "Scroll distance from 1 to 2000 pixels; defaults to 600.",
-      },
     },
-    ["direction"],
+    [],
     scrollPage,
   ),
 ];
