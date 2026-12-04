@@ -435,11 +435,7 @@ const waitForVisualStability = async (activePage) => {
 
         timeoutTimer = setTimeout(() => {
           cleanup();
-          reject(
-            new Error(
-              `Page did not remain visually stable for ${stabilityInterval} ms within ${timeout} ms.`,
-            ),
-          );
+          resolve();
         }, timeout);
       }),
     {
