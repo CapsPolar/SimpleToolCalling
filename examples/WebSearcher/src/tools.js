@@ -33,17 +33,199 @@ const requireOpenPage = () => {
   return page;
 };
 
+const getViewportVisibleIndexes = (elements) => {
+  const isVisible = (element) => {
+    const style = window.getComputedStyle(element);
+    if (
+      style.visibility === "hidden" ||
+      style.visibility === "collapse" ||
+      style.display === "none" ||
+      style.pointerEvents === "none"
+    ) {
+      return false;
+    }
+
+    for (let ancestor = element; ancestor; ancestor = ancestor.parentElement) {
+      const ancestorStyle = window.getComputedStyle(ancestor);
+      if (
+        ancestorStyle.display === "none" ||
+        ancestorStyle.visibility === "hidden" ||
+        ancestorStyle.visibility === "collapse" ||
+        Number(ancestorStyle.opacity) === 0
+      ) {
+        return false;
+      }
+    }
+
+    const rect = element.getBoundingClientRect();
+    if (
+      rect.width <= 0 ||
+      rect.height <= 0 ||
+      rect.right <= 0 ||
+      rect.bottom <= 0 ||
+      rect.left >= window.innerWidth ||
+      rect.top >= window.innerHeight
+    ) {
+      return false;
+    }
+
+    for (
+      let ancestor = element.parentElement;
+      ancestor;
+      ancestor = ancestor.parentElement
+    ) {
+      const ancestorStyle = window.getComputedStyle(ancestor);
+      const clipsX = ["hidden", "clip", "scroll", "auto"].includes(
+        ancestorStyle.overflowX,
+      );
+      const clipsY = ["hidden", "clip", "scroll", "auto"].includes(
+        ancestorStyle.overflowY,
+      );
+      if (!clipsX && !clipsY) {
+        continue;
+      }
+
+      const ancestorRect = ancestor.getBoundingClientRect();
+      const clipLeft = ancestorRect.left + ancestor.clientLeft;
+      const clipTop = ancestorRect.top + ancestor.clientTop;
+      const clipRight = clipLeft + ancestor.clientWidth;
+      const clipBottom = clipTop + ancestor.clientHeight;
+      if (
+        (clipsX && (rect.right <= clipLeft || rect.left >= clipRight)) ||
+        (clipsY && (rect.bottom <= clipTop || rect.top >= clipBottom))
+      ) {
+        return false;
+      }
+    }
+
+    return true;
+  };
+
+  return elements.flatMap((element, index) =>
+    isVisible(element) ? [index] : [],
+  );
+};
+
 const describePage = async (activePage) => {
-  const [title, url, text] = await Promise.all([
+  const [title, url, viewport, text] = await Promise.all([
     activePage.title(),
     Promise.resolve(activePage.url()),
-    activePage.locator("body").innerText({ timeout: 10_000 }),
+    activePage.evaluate(() => ({
+      width: window.innerWidth,
+      height: window.innerHeight,
+      scrollX: Math.round(window.scrollX),
+      scrollY: Math.round(window.scrollY),
+    })),
+    activePage.locator("body").evaluate((body) => {
+      const isVisibleTextRect = (rect, element) => {
+        if (
+          rect.width <= 0 ||
+          rect.height <= 0 ||
+          rect.right <= 0 ||
+          rect.bottom <= 0 ||
+          rect.left >= window.innerWidth ||
+          rect.top >= window.innerHeight
+        ) {
+          return false;
+        }
+
+        for (let ancestor = element; ancestor; ancestor = ancestor.parentElement) {
+          const style = window.getComputedStyle(ancestor);
+          if (
+            style.visibility === "hidden" ||
+            style.visibility === "collapse" ||
+            style.display === "none" ||
+            Number(style.opacity) === 0
+          ) {
+            return false;
+          }
+        }
+
+        for (
+          let ancestor = element;
+          ancestor;
+          ancestor = ancestor.parentElement
+        ) {
+          const style = window.getComputedStyle(ancestor);
+          const clipsX = ["hidden", "clip", "scroll", "auto"].includes(
+            style.overflowX,
+          );
+          const clipsY = ["hidden", "clip", "scroll", "auto"].includes(
+            style.overflowY,
+          );
+          if (!clipsX && !clipsY) {
+            continue;
+          }
+
+          const ancestorRect = ancestor.getBoundingClientRect();
+          const clipLeft = ancestorRect.left + ancestor.clientLeft;
+          const clipTop = ancestorRect.top + ancestor.clientTop;
+          const clipRight = clipLeft + ancestor.clientWidth;
+          const clipBottom = clipTop + ancestor.clientHeight;
+          if (
+            (clipsX && (rect.right <= clipLeft || rect.left >= clipRight)) ||
+            (clipsY && (rect.bottom <= clipTop || rect.top >= clipBottom))
+          ) {
+            return false;
+          }
+        }
+
+        return true;
+      };
+
+      const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      const visibleWords = [];
+      let node;
+      while ((node = walker.nextNode())) {
+        const element = node.parentElement;
+        if (
+          !element ||
+          element.closest("script, style, noscript, template")
+        ) {
+          continue;
+        }
+
+        const text = node.textContent || "";
+        const nodeRange = document.createRange();
+        nodeRange.selectNodeContents(node);
+        const nodeIsVisible = Array.from(nodeRange.getClientRects()).some(
+          (rect) => isVisibleTextRect(rect, element),
+        );
+        nodeRange.detach();
+        if (!nodeIsVisible) {
+          continue;
+        }
+
+        const wordPattern = /\S+/g;
+        let match;
+        while ((match = wordPattern.exec(text))) {
+          const range = document.createRange();
+          range.setStart(node, match.index);
+          range.setEnd(node, match.index + match[0].length);
+          const isVisible = Array.from(range.getClientRects()).some((rect) =>
+            isVisibleTextRect(rect, element),
+          );
+          range.detach();
+          if (isVisible) {
+            visibleWords.push(match[0]);
+          }
+        }
+      }
+
+      return visibleWords.join(" ");
+    }),
   ]);
   const clipped = text.length > maxPageTextLength;
   const displayedText = clipped
-    ? `${text.slice(0, maxPageTextLength)}\n\n[Page text truncated.]`
+    ? `${text.slice(0, maxPageTextLength)}\n\n[Visible page text truncated.]`
     : text;
-  return `Title: ${title || "(untitled)"}\nURL: ${url}\n\n${displayedText}`;
+  return [
+    `Title: ${title || "(untitled)"}`,
+    `URL: ${url}`,
+    `Viewport: ${viewport.width}x${viewport.height}; scroll position: ${viewport.scrollX}, ${viewport.scrollY}`,
+    "",
+    displayedText || "(No visible page text.)",
+  ].join("\n");
 };
 
 const openUrl = async ({ url }) => {
@@ -75,50 +257,41 @@ const readPage = async () => describePage(requireOpenPage());
 
 const inspectControls = async () => {
   const activePage = requireOpenPage();
-  const controls = await activePage
-    .locator(
-      'input:not([type="hidden"]), textarea, select, button, a[href], [role="button"], [role="link"], [role="searchbox"], [contenteditable="true"]',
-    )
-    .evaluateAll((nodes, firstReferenceNumber) =>
-      nodes
-        .filter((element) => {
-          const style = window.getComputedStyle(element);
-          const rect = element.getBoundingClientRect();
-          return (
-            style.visibility !== "hidden" &&
-            style.display !== "none" &&
-            rect.width > 0 &&
-            rect.height > 0
-          );
-        })
-        .map((element, index) => {
-          const ref = `c${firstReferenceNumber + index}`;
-          element.setAttribute("data-websearcher-control-ref", ref);
-          const label = element.labels?.[0]?.innerText?.trim();
-          return {
-            ref,
-            details: {
-              tag: element.tagName.toLowerCase(),
-              type: element.getAttribute("type") || undefined,
-              role: element.getAttribute("role") || undefined,
-              text: element.innerText?.trim().slice(0, 200) || undefined,
-              label: label || undefined,
-              ariaLabel: element.getAttribute("aria-label") || undefined,
-              placeholder: element.getAttribute("placeholder") || undefined,
-              name: element.getAttribute("name") || undefined,
-              value:
-                element instanceof HTMLInputElement ||
-                element instanceof HTMLTextAreaElement ||
-                element instanceof HTMLSelectElement
-                  ? element.value
-                  : undefined,
-              disabled:
-                "disabled" in element ? Boolean(element.disabled) : undefined,
-            },
-          };
-        }),
-      nextControlReference,
-    );
+  const locator = activePage.locator(
+    'input:not([type="hidden"]), textarea, select, button, a[href], [role="button"], [role="link"], [role="searchbox"], [contenteditable="true"]',
+  );
+  const visibleIndexes = await locator.evaluateAll(getViewportVisibleIndexes);
+  const controls = await locator.evaluateAll(
+    (nodes, { indexes, firstReferenceNumber }) =>
+      indexes.map((nodeIndex, index) => {
+        const element = nodes[nodeIndex];
+        const ref = `c${firstReferenceNumber + index}`;
+        element.setAttribute("data-websearcher-control-ref", ref);
+        const label = element.labels?.[0]?.innerText?.trim();
+        return {
+          ref,
+          details: {
+            tag: element.tagName.toLowerCase(),
+            type: element.getAttribute("type") || undefined,
+            role: element.getAttribute("role") || undefined,
+            text: element.innerText?.trim().slice(0, 200) || undefined,
+            label: label || undefined,
+            ariaLabel: element.getAttribute("aria-label") || undefined,
+            placeholder: element.getAttribute("placeholder") || undefined,
+            name: element.getAttribute("name") || undefined,
+            value:
+              element instanceof HTMLInputElement ||
+              element instanceof HTMLTextAreaElement ||
+              element instanceof HTMLSelectElement
+                ? element.value
+                : undefined,
+            disabled:
+              "disabled" in element ? Boolean(element.disabled) : undefined,
+          },
+        };
+      }),
+    { indexes: visibleIndexes, firstReferenceNumber: nextControlReference },
+  );
 
   controlReferences = new Map();
   for (const { ref, details } of controls) {
@@ -150,10 +323,11 @@ const useControl = async ({ ref, action, value, key }) => {
   const locator = activePage.locator(
     `[data-websearcher-control-ref="${reference}"]`,
   );
-  if ((await locator.count()) !== 1) {
+  const visibleIndexes = await locator.evaluateAll(getViewportVisibleIndexes);
+  if ((await locator.count()) !== 1 || visibleIndexes[0] !== 0) {
     controlReferences.delete(reference);
     throw new Error(
-      `Control "${reference}" is no longer available. Call inspect_controls again.`,
+      `Control "${reference}" is no longer visible in the viewport. Call inspect_controls again.`,
     );
   }
 
@@ -177,7 +351,13 @@ const useControl = async ({ ref, action, value, key }) => {
 const clickElement = async ({ selector }) => {
   const input = requireString(selector, "click_element");
   const activePage = requireOpenPage();
-  await activePage.locator(input).first().click({ timeout: 10_000 });
+  const locator = activePage.locator(input);
+  const visibleIndexes = await locator.evaluateAll(getViewportVisibleIndexes);
+  if (visibleIndexes.length === 0) {
+    throw new Error("click_element did not match an element in the viewport.");
+  }
+  await locator.nth(visibleIndexes[0]).click({ timeout: 10_000 });
+  controlReferences.clear();
   return await describePage(activePage);
 };
 
@@ -199,6 +379,8 @@ const scrollPage = async ({ direction, pixels = 600 }) => {
     0,
     direction === "down" ? pixels : -pixels,
   );
+  await activePage.waitForTimeout(100);
+  controlReferences.clear();
   return await describePage(activePage);
 };
 
@@ -231,7 +413,7 @@ const makeTool = (name, description, properties, required, executor) => ({
 export const tools = [
   makeTool(
     "open_url",
-    "Open an HTTP(S) URL in the visible browser and return the page title, URL, status, and visible text.",
+    "Open an HTTP(S) URL in the visible browser and return the page title, URL, status, and text currently visible in the viewport.",
     {
       url: {
         type: "string",
@@ -243,14 +425,14 @@ export const tools = [
   ),
   makeTool(
     "read_page",
-    "Read the title, current URL, and visible text of the currently open page.",
+    "Read the title, current URL, and text currently visible in the viewport.",
     {},
     [],
     readPage,
   ),
   makeTool(
     "inspect_controls",
-    "List visible interactive page controls with stable references, labels, types, placeholders, names, current values, and disabled states. Call again after using a control or when the page changes.",
+    "List interactive page controls currently visible in the viewport, with stable references, labels, types, placeholders, names, current values, and disabled states. Call again after using a control or when the page changes.",
     {},
     [],
     inspectControls,
@@ -281,7 +463,7 @@ export const tools = [
   ),
   makeTool(
     "click_element",
-    "Click the first page element matching a CSS selector, then return the resulting page title, URL, and visible text.",
+    "Click the first currently visible page element matching a CSS selector, then return the resulting page title, URL, and viewport text.",
     {
       selector: {
         type: "string",
@@ -293,7 +475,7 @@ export const tools = [
   ),
   makeTool(
     "scroll_page",
-    "Scroll the current page up or down by a number of pixels, then return the visible page text.",
+    "Scroll the current page up or down by a number of pixels, then return the text currently visible in the viewport.",
     {
       direction: {
         type: "string",
