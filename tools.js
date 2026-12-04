@@ -11,14 +11,17 @@ const imageMediaTypes = new Map([
   [".webp", "image/webp"],
 ]);
 
-async function resolveProjectFile(filePath, toolName) {
+async function resolveProjectFile(filePath, toolName, allowAbsolute = false) {
   if (typeof filePath !== "string" || !filePath.trim()) {
     throw new Error(`${toolName} requires a non-empty filePath.`);
   }
   if (isAbsolute(filePath)) {
-    throw new Error(
-      `${toolName} requires a path relative to the project directory.`,
-    );
+    if (!allowAbsolute) {
+      throw new Error(
+        `${toolName} requires a path relative to the project directory.`,
+      );
+    }
+    return await realpath(filePath);
   }
 
   const projectDirectory = await realpath(process.cwd());
@@ -110,13 +113,14 @@ export const tools = [
       function: {
         name: "load_image",
         description:
-          "Loads an image from within the project directory into the model context. Provide a relative image path.",
+          "Loads an image into the model context. Provide a relative path within the project directory or an absolute image path.",
         parameters: {
           type: "object",
           properties: {
             filePath: {
               type: "string",
-              description: "Path to an image relative to the project directory.",
+              description:
+                "Relative image path within the project directory or an absolute image path.",
             },
           },
           required: ["filePath"],
@@ -124,7 +128,7 @@ export const tools = [
       },
     },
     executor: async ({ filePath }) => {
-      const actualPath = await resolveProjectFile(filePath, "load_image");
+      const actualPath = await resolveProjectFile(filePath, "load_image", true);
       const mediaType = imageMediaTypes.get(extname(actualPath).toLowerCase());
       if (!mediaType) {
         throw new Error(
