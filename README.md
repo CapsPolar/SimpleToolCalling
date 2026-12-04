@@ -4,7 +4,7 @@ Tiny LLM can actually work as agent, they just can't handle the bloat of MCP sta
 ### Quick start
 Have Node.js installed, start one of the supported AI engines below, then run `npm start` from the project root.
 
-The entry point configures a `TreeCompactor`. If the API reports a token or context limit error, it summarizes the conversation history in bounded chunks, then combines those summaries through further model passes into one concise history message. Alternatively, use `ChunkCompactor` from `compactor.js` to summarize the original chunks once and programmatically join those summaries with a separator into one history message. Both strategies preserve system prompts, replace the old history, and retry the request. `MessageCompactor` remains available as an alias of `TreeCompactor`.
+The entry point configures a `TreeCompactor`. If the API reports a token or context limit error, it first converts image inputs into text descriptions, then summarizes the conversation history in bounded chunks and combines those summaries through further model passes into one concise history message. Image description requires a vision-capable selected model; preprocessing progress is logged, and errors are reported rather than silently dropping images. Alternatively, use `ChunkCompactor` from `compactor.js` to summarize the original chunks once and programmatically join those summaries with a separator into one history message. Both strategies preserve system prompts, replace the old history, and retry the request. `MessageCompactor` remains available as an alias of `TreeCompactor`.
 
 `ChatCLI` streams assistant responses as plain text. Use `MarkdownChatCLI` from `cli.js` to stream and format Markdown as the response arrives.
 
