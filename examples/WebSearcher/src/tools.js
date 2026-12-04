@@ -851,7 +851,7 @@ const makeTool = (name, description, properties, required, executor) => ({
 export const tools = [
   makeTool(
     "open_url",
-    "Open an HTTP(S) URL in the visible browser. After rendered content appears, wait for the viewport to remain visually unchanged before returning the page title, URL, status, visible text, and controls. Later browser actions also wait for visual stability before returning changes.",
+    "Open an HTTP(S) URL in the visible browser and return the page title, URL, status, visible text, and controls.",
     {
       url: {
         type: "string",
@@ -863,7 +863,7 @@ export const tools = [
   ),
   makeTool(
     "use_control",
-    "Act on a currently visible control reference returned by open_url or a previous browser action: click it, fill a text field, or press a keyboard key such as Enter. Wait for the viewport to remain visually unchanged before returning page text and control changes. References stay stable while their controls remain visible.",
+    "Act on a currently visible control reference returned by open_url or a previous browser action: click it, fill a text field, or press a keyboard key such as Enter. Returns updated page text and control changes. References remain valid while their controls are visible.",
     {
       ref: {
         type: "string",
@@ -887,7 +887,7 @@ export const tools = [
   ),
   makeTool(
     "scroll_page",
-    "Scroll the focused or most relevant visible scrollable container (such as a modal or popup) by about 85% of its visible height, then wait for the viewport to remain visually unchanged before returning text and control changes. Falls back to the page when no inner container can scroll. Direction defaults to down; use up to revisit the previous area.",
+    "Scroll the focused or most relevant visible scrollable container (such as a modal or popup) by about 85% of its visible height, then return text and control changes. Falls back to the page when no inner container can scroll. Direction defaults to down; use up to revisit the previous area.",
     {
       direction: {
         type: "string",
