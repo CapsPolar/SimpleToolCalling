@@ -72,7 +72,7 @@ export class ChatWithTools {
           !Array.isArray(compactedMessages) ||
           compactedMessages === requestMessages ||
           JSON.stringify(compactedMessages).length >=
-            JSON.stringify(requestMessages).length
+          JSON.stringify(requestMessages).length
         ) {
           console.error(
             "[compaction] No smaller history was produced; returning the original context-limit error.",
@@ -163,15 +163,15 @@ export class ToolSupportingModelChatWithTools extends ChatWithTools {
       content: reply.content || null,
       ...(toolCalls.length > 0
         ? {
-            tool_calls: toolCalls.map((call) => ({
-              id: call.id,
-              type: "function",
-              function: {
-                name: call.name,
-                arguments: JSON.stringify(call.arguments),
-              },
-            })),
-          }
+          tool_calls: toolCalls.map((call) => ({
+            id: call.id,
+            type: "function",
+            function: {
+              name: call.name,
+              arguments: JSON.stringify(call.arguments),
+            },
+          })),
+        }
         : {}),
     };
   }
@@ -195,9 +195,8 @@ export class CompatibilityChatWithTools extends ChatWithTools {
     return `You have access to the following tools:
 ${toolDescriptions}
 
-When calling a tool, include JSON like:
-{"name": "tool_name", "parameters": { ... }}
-For a tool with no parameters, use an empty parameters object: {"name": "tool_name", "parameters": {}}.`;
+When calling a tool, include JSON with no comments like:
+{"name": "tool_name", "parameters": { ... }}`;
   }
 
   escapeRegex(str) {

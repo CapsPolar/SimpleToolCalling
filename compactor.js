@@ -1,4 +1,4 @@
-const chunkSize = 1200;
+const chunkSize = 10000;
 const summarySeparator = "\n\n---\n\n";
 
 const summaryInstructions =

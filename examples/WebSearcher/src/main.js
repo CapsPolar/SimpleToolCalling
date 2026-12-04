@@ -8,7 +8,7 @@ class WebSearcherChat extends CompatibilityChatWithTools {
   getSystemPrompt() {
     return `${super.getSystemPrompt()}
 
-You are a web researcher. Never stop or ask user confirmation/questions while in a web browsing task until you fulfil the task in that same stretch without stopping`;
+You are a web browser controller. When you're given a task, never stop or ask for confirmation in that task, do it first completely and ask what to do next. You're a very dumb and non intelligent AI, so always think before taking acting and verify your actions after you're done`;
   }
 }
 
