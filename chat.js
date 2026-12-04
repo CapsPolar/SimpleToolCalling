@@ -152,7 +152,11 @@ export class ChatWithTools {
 
   formatToolResult(result) {
     if (result?.type === "image") {
-      return `Loaded image "${result.fileName}" (${result.mediaType}) into the model context.`;
+      const description =
+        typeof result.description === "string" && result.description
+          ? `${result.description}\n\n`
+          : "";
+      return `${description}Loaded image "${result.fileName}" (${result.mediaType}) into the model context.`;
     }
     return typeof result === "string"
       ? result

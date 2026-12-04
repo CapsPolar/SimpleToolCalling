@@ -1,10 +1,12 @@
+import { writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { chromium } from "playwright";
 
-const maxPageTextLength = 12_000;
+const screenshotPreviewPath = join(tmpdir(), "websearcher-page.png");
 let browser;
 let page;
 let controlReferences = new Map();
-let nextControlReference = 1;
 
 const isRecord = (value) =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -34,16 +36,118 @@ const requireOpenPage = () => {
 };
 
 const describePage = async (activePage) => {
-  const [title, url, text] = await Promise.all([
+  const [title, url] = await Promise.all([
     activePage.title(),
     Promise.resolve(activePage.url()),
-    activePage.locator("body").innerText({ timeout: 10_000 }),
   ]);
-  const clipped = text.length > maxPageTextLength;
-  const displayedText = clipped
-    ? `${text.slice(0, maxPageTextLength)}\n\n[Page text truncated.]`
-    : text;
-  return `Title: ${title || "(untitled)"}\nURL: ${url}\n\n${displayedText}`;
+  return `Title: ${title || "(untitled)"}\nURL: ${url}`;
+};
+
+const buildPageSnapshot = async (activePage) => {
+  const controls = await activePage
+    .locator(
+      'input:not([type="hidden"]), textarea, select, button, a[href], [role="button"], [role="link"], [role="searchbox"], [contenteditable="true"]',
+    )
+    .evaluateAll((nodes) =>
+      nodes
+        .map((element) => {
+          const style = window.getComputedStyle(element);
+          const rect = element.getBoundingClientRect();
+          return { element, style, rect };
+        })
+        .filter(({ style, rect }) =>
+          style.visibility !== "hidden" &&
+          style.display !== "none" &&
+          rect.width > 0 &&
+          rect.height > 0 &&
+          rect.right > 0 &&
+          rect.bottom > 0 &&
+          rect.left < window.innerWidth &&
+          rect.top < window.innerHeight,
+        )
+        .map(({ element }, index) => {
+          const ref = `c${index + 1}`;
+          element.setAttribute("data-websearcher-control-ref", ref);
+          const rect = element.getBoundingClientRect();
+          const left = Math.max(0, rect.left);
+          const top = Math.max(0, rect.top);
+          return {
+            ref,
+            rect: {
+              left,
+              top,
+              width: Math.min(rect.width, window.innerWidth - left),
+              height: Math.min(rect.height, window.innerHeight - top),
+            },
+          };
+        }),
+    );
+
+  await activePage.evaluate((markedControls) => {
+    document
+      .querySelectorAll('[data-websearcher-overlay="true"]')
+      .forEach((element) => element.remove());
+
+    for (const control of markedControls) {
+      const box = document.createElement("div");
+      box.dataset.websearcherOverlay = "true";
+      Object.assign(box.style, {
+        position: "fixed",
+        left: `${control.rect.left}px`,
+        top: `${control.rect.top}px`,
+        width: `${Math.max(1, control.rect.width)}px`,
+        height: `${Math.max(1, control.rect.height)}px`,
+        border: "2px solid #ff2d55",
+        borderRadius: "3px",
+        boxSizing: "border-box",
+        pointerEvents: "none",
+        zIndex: "2147483646",
+      });
+
+      const badge = document.createElement("div");
+      badge.textContent = control.ref;
+      Object.assign(badge.style, {
+        position: "absolute",
+        left: "-2px",
+        top: control.rect.top < 21 ? "4px" : "-21px",
+        minWidth: "24px",
+        height: "20px",
+        padding: "0 5px",
+        background: "#ff2d55",
+        color: "#ffffff",
+        border: "1px solid #ffffff",
+        borderRadius: "4px",
+        font: "700 12px/18px sans-serif",
+        textAlign: "center",
+        boxSizing: "border-box",
+      });
+      box.appendChild(badge);
+      document.body.appendChild(box);
+    }
+  }, controls);
+
+  try {
+    const screenshot = await activePage.screenshot({
+      type: "png",
+      animations: "disabled",
+    });
+    await writeFile(screenshotPreviewPath, screenshot);
+    controlReferences = new Set(controls.map(({ ref }) => ref));
+
+    return {
+      type: "image",
+      fileName: screenshotPreviewPath,
+      mediaType: "image/png",
+      data: screenshot.toString("base64"),
+      description: `${await describePage(activePage)}\nScreenshot attached to the model and saved locally at: ${screenshotPreviewPath}`,
+    };
+  } finally {
+    await activePage.evaluate(() => {
+      document
+        .querySelectorAll('[data-websearcher-overlay="true"]')
+        .forEach((element) => element.remove());
+    });
+  }
 };
 
 const openUrl = async ({ url }) => {
@@ -67,73 +171,16 @@ const openUrl = async ({ url }) => {
     timeout: 30_000,
   });
   controlReferences.clear();
-  const pageDetails = await describePage(activePage);
-  return `${response ? `HTTP status: ${response.status()}\n` : ""}${pageDetails}`;
-};
-
-const readPage = async () => describePage(requireOpenPage());
-
-const inspectControls = async () => {
-  const activePage = requireOpenPage();
-  const controls = await activePage
-    .locator(
-      'input:not([type="hidden"]), textarea, select, button, a[href], [role="button"], [role="link"], [role="searchbox"], [contenteditable="true"]',
-    )
-    .evaluateAll((nodes, firstReferenceNumber) =>
-      nodes
-        .filter((element) => {
-          const style = window.getComputedStyle(element);
-          const rect = element.getBoundingClientRect();
-          return (
-            style.visibility !== "hidden" &&
-            style.display !== "none" &&
-            rect.width > 0 &&
-            rect.height > 0
-          );
-        })
-        .map((element, index) => {
-          const ref = `c${firstReferenceNumber + index}`;
-          element.setAttribute("data-websearcher-control-ref", ref);
-          const label = element.labels?.[0]?.innerText?.trim();
-          return {
-            ref,
-            details: {
-              tag: element.tagName.toLowerCase(),
-              type: element.getAttribute("type") || undefined,
-              role: element.getAttribute("role") || undefined,
-              text: element.innerText?.trim().slice(0, 200) || undefined,
-              label: label || undefined,
-              ariaLabel: element.getAttribute("aria-label") || undefined,
-              placeholder: element.getAttribute("placeholder") || undefined,
-              name: element.getAttribute("name") || undefined,
-              value:
-                element instanceof HTMLInputElement ||
-                element instanceof HTMLTextAreaElement ||
-                element instanceof HTMLSelectElement
-                  ? element.value
-                  : undefined,
-              disabled:
-                "disabled" in element ? Boolean(element.disabled) : undefined,
-            },
-          };
-        }),
-      nextControlReference,
-    );
-
-  controlReferences = new Map();
-  for (const { ref, details } of controls) {
-    nextControlReference++;
-    controlReferences.set(ref, details);
+  const snapshot = await buildPageSnapshot(activePage);
+  if (response) {
+    snapshot.description = `HTTP status: ${response.status()}\n${snapshot.description}`;
   }
-
-  return controls.length
-    ? JSON.stringify(
-        controls.map(({ ref, details }) => ({ ref, ...details })),
-        null,
-        2,
-      )
-    : "No visible interactive controls found.";
+  return snapshot;
 };
+
+const readPage = async () => buildPageSnapshot(requireOpenPage());
+
+const inspectControls = async () => buildPageSnapshot(requireOpenPage());
 
 const useControl = async ({ ref, action, value, key }) => {
   const reference = requireString(ref, "use_control");
@@ -171,14 +218,7 @@ const useControl = async ({ ref, action, value, key }) => {
 
   controlReferences.clear();
   await activePage.waitForTimeout(250);
-  return await describePage(activePage);
-};
-
-const clickElement = async ({ selector }) => {
-  const input = requireString(selector, "click_element");
-  const activePage = requireOpenPage();
-  await activePage.locator(input).first().click({ timeout: 10_000 });
-  return await describePage(activePage);
+  return await buildPageSnapshot(activePage);
 };
 
 const scrollPage = async ({ direction, pixels = 600 }) => {
@@ -199,7 +239,8 @@ const scrollPage = async ({ direction, pixels = 600 }) => {
     0,
     direction === "down" ? pixels : -pixels,
   );
-  return await describePage(activePage);
+  await activePage.waitForTimeout(100);
+  return await buildPageSnapshot(activePage);
 };
 
 const makeTool = (name, description, properties, required, executor) => ({
@@ -231,7 +272,7 @@ const makeTool = (name, description, properties, required, executor) => ({
 export const tools = [
   makeTool(
     "open_url",
-    "Open an HTTP(S) URL in the visible browser and return the page title, URL, status, and visible text.",
+    "Open an HTTP(S) URL in the visible browser and return an annotated screenshot with IDs over actionable controls.",
     {
       url: {
         type: "string",
@@ -243,14 +284,14 @@ export const tools = [
   ),
   makeTool(
     "read_page",
-    "Read the title, current URL, and visible text of the currently open page.",
+    "Refresh and return an annotated screenshot of the currently visible browser viewport.",
     {},
     [],
     readPage,
   ),
   makeTool(
     "inspect_controls",
-    "List visible interactive page controls with stable references, labels, types, placeholders, names, current values, and disabled states. Call again after using a control or when the page changes.",
+    "Refresh the annotated viewport screenshot and current ID-to-control mapping. Call again after using a control or when the page changes.",
     {},
     [],
     inspectControls,
@@ -278,18 +319,6 @@ export const tools = [
     },
     ["ref", "action"],
     useControl,
-  ),
-  makeTool(
-    "click_element",
-    "Click the first page element matching a CSS selector, then return the resulting page title, URL, and visible text.",
-    {
-      selector: {
-        type: "string",
-        description: "CSS selector for the element to click.",
-      },
-    },
-    ["selector"],
-    clickElement,
   ),
   makeTool(
     "scroll_page",

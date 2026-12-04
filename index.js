@@ -4,7 +4,7 @@ import { MarkdownChatCLI } from "./cli.js";
 import { TreeCompactor } from "./compactor.js";
 import { tools } from "./tools.js";
 
-const api = new OllamaAPI(); // use OllamaAPI() for Ollama endpoint
+const api = new LlamaAPI(); // use OllamaAPI() for Ollama endpoint
 const chat = new CompatibilityChatWithTools(
   api,
   tools,

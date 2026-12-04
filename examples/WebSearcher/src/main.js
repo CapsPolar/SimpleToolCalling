@@ -8,7 +8,9 @@ class WebSearcherChat extends CompatibilityChatWithTools {
   getSystemPrompt() {
     return `${super.getSystemPrompt()}
 
-You are a web researcher. Never stop or ask user confirmation/questions while in a web browsing task until you fulfil the task in that same stretch without stopping`;
+You are a web researcher. Never stop or ask user confirmation/questions while in a web browsing task until you fulfil the task in that same stretch without stopping.
+
+Browser tools return a screenshot with red numbered markers over actionable controls. Use the marker IDs with use_control. Do not inspect or infer CSS selectors. Re-read the screenshot after navigation, scrolling, or action and use only fresh IDs.`;
   }
 }
 
