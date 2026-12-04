@@ -1,6 +1,8 @@
 import { chromium } from "playwright";
 
 const maxPageTextLength = 12_000;
+const interactiveControlSelector =
+  'input:not([type="hidden"]), textarea, select, button, a[href], [role="button"], [role="link"], [role="searchbox"], [contenteditable="true"]';
 let browser;
 let page;
 let controlReferences = new Map();
@@ -338,6 +340,44 @@ const describePage = async (activePage) => {
   ].join("\n");
 };
 
+const waitForRenderedPage = async (activePage) => {
+  try {
+    await activePage.waitForFunction(
+      (controlSelector) => {
+        if (document.body?.innerText.trim()) {
+          return true;
+        }
+
+        return Array.from(document.querySelectorAll(controlSelector)).some(
+          (element) => {
+            const style = window.getComputedStyle(element);
+            const rect = element.getBoundingClientRect();
+            return (
+              style.display !== "none" &&
+              style.visibility !== "hidden" &&
+              style.visibility !== "collapse" &&
+              rect.width > 0 &&
+              rect.height > 0 &&
+              rect.right > 0 &&
+              rect.bottom > 0 &&
+              rect.left < window.innerWidth &&
+              rect.top < window.innerHeight
+            );
+          },
+        );
+      },
+      interactiveControlSelector,
+      { timeout: 10_000 },
+    );
+    return true;
+  } catch (error) {
+    if (error instanceof Error && error.name === "TimeoutError") {
+      return false;
+    }
+    throw error;
+  }
+};
+
 const openUrl = async ({ url }) => {
   const input = requireString(url, "open_url");
   let parsedUrl;
@@ -358,13 +398,17 @@ const openUrl = async ({ url }) => {
     waitUntil: "domcontentloaded",
     timeout: 30_000,
   });
+  const renderedPageReady = await waitForRenderedPage(activePage);
   controlReferences.clear();
   previousPageText = undefined;
   previousPageUrl = undefined;
   previousControls = undefined;
   previousControlsUrl = undefined;
   const pageDetails = await describePage(activePage);
-  return `${response ? `HTTP status: ${response.status()}\n` : ""}${pageDetails}`;
+  const readinessWarning = renderedPageReady
+    ? ""
+    : "\nWarning: No rendered page text or visible controls appeared within 10 seconds; the page snapshot may be incomplete.";
+  return `${response ? `HTTP status: ${response.status()}\n` : ""}${pageDetails}${readinessWarning}`;
 };
 
 const describeControls = async (activePage) => {
@@ -375,9 +419,7 @@ const describeControls = async (activePage) => {
     previousControlsUrl = currentUrl;
   }
 
-  const locator = activePage.locator(
-    'input:not([type="hidden"]), textarea, select, button, a[href], [role="button"], [role="link"], [role="searchbox"], [contenteditable="true"]',
-  );
+  const locator = activePage.locator(interactiveControlSelector);
   const visibleIndexes = await locator.evaluateAll(getViewportVisibleIndexes);
   const { controls, nextReferenceNumber } = await locator.evaluateAll(
     (nodes, { indexes, firstReferenceNumber, knownReferences }) => {
@@ -490,15 +532,225 @@ const scrollPage = async ({ direction = "down" }) => {
   }
 
   const activePage = requireOpenPage();
-  const scrollDistance = await activePage.evaluate(() =>
-    Math.max(1, Math.round(window.innerHeight * 0.85)),
-  );
-  await activePage.mouse.wheel(
-    0,
-    direction === "down" ? scrollDistance : -scrollDistance,
-  );
+  const scrollTarget = await activePage.evaluate((scrollDirection) => {
+    const root = document.scrollingElement;
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    const activeElement = document.activeElement;
+    const modalSelector = 'dialog[open], [role="dialog"], [aria-modal="true"]';
+    const visibleRect = (element) => {
+      const style = window.getComputedStyle(element);
+      if (
+        style.display === "none" ||
+        style.visibility === "hidden" ||
+        style.visibility === "collapse" ||
+        Number(style.opacity) === 0
+      ) {
+        return null;
+      }
+
+      const rect = element.getBoundingClientRect();
+      const left = Math.max(0, rect.left);
+      const top = Math.max(0, rect.top);
+      const right = Math.min(viewport.width, rect.right);
+      const bottom = Math.min(viewport.height, rect.bottom);
+      if (right <= left || bottom <= top) {
+        return null;
+      }
+
+      for (
+        let ancestor = element.parentElement;
+        ancestor;
+        ancestor = ancestor.parentElement
+      ) {
+        const ancestorStyle = window.getComputedStyle(ancestor);
+        if (
+          ancestorStyle.display === "none" ||
+          ancestorStyle.visibility === "hidden" ||
+          ancestorStyle.visibility === "collapse" ||
+          Number(ancestorStyle.opacity) === 0
+        ) {
+          return null;
+        }
+
+        const clipsX = ["hidden", "clip", "scroll", "auto"].includes(
+          ancestorStyle.overflowX,
+        );
+        const clipsY = ["hidden", "clip", "scroll", "auto"].includes(
+          ancestorStyle.overflowY,
+        );
+        if (!clipsX && !clipsY) {
+          continue;
+        }
+
+        const ancestorRect = ancestor.getBoundingClientRect();
+        const clipLeft = ancestorRect.left + ancestor.clientLeft;
+        const clipTop = ancestorRect.top + ancestor.clientTop;
+        const clipRight = clipLeft + ancestor.clientWidth;
+        const clipBottom = clipTop + ancestor.clientHeight;
+        if (clipsX) {
+          if (right <= clipLeft || left >= clipRight) {
+            return null;
+          }
+        }
+        if (clipsY) {
+          if (bottom <= clipTop || top >= clipBottom) {
+            return null;
+          }
+        }
+      }
+
+      return {
+        left,
+        top,
+        right,
+        bottom,
+        area: (right - left) * (bottom - top),
+      };
+    };
+
+    const modal = Array.from(document.querySelectorAll(modalSelector)).find(
+      (element) => visibleRect(element),
+    );
+    const modalIsVisible = Boolean(modal);
+    const candidates = Array.from(document.querySelectorAll("*"))
+      .filter((element) => element !== document.body && element !== root)
+      .flatMap((element) => {
+        const style = window.getComputedStyle(element);
+        if (!["auto", "scroll", "overlay"].includes(style.overflowY)) {
+          return [];
+        }
+
+        const maxScroll = element.scrollHeight - element.clientHeight;
+        if (maxScroll <= 1) {
+          return [];
+        }
+
+        const rect = visibleRect(element);
+        if (!rect) {
+          return [];
+        }
+        const canScroll =
+          scrollDirection === "down"
+            ? element.scrollTop < maxScroll - 1
+            : element.scrollTop > 1;
+        if (!canScroll) {
+          return [];
+        }
+
+        let focusDistance = -1;
+        for (
+          let ancestor = activeElement;
+          ancestor;
+          ancestor = ancestor.parentElement
+        ) {
+          if (ancestor === element) {
+            focusDistance = 0;
+            break;
+          }
+          focusDistance++;
+        }
+
+        const isInsideModal = Boolean(modalIsVisible && modal.contains(element));
+        let isFixedLayer = false;
+        for (
+          let ancestor = element;
+          ancestor;
+          ancestor = ancestor.parentElement
+        ) {
+          if (window.getComputedStyle(ancestor).position === "fixed") {
+            isFixedLayer = true;
+            break;
+          }
+        }
+        const category = isInsideModal
+          ? focusDistance >= 0
+            ? 5
+            : 4
+          : modalIsVisible
+            ? 1
+            : focusDistance >= 0
+              ? 3
+              : isFixedLayer
+                ? 2
+                : 1;
+        let depthWithinModal = 0;
+        if (isInsideModal) {
+          for (
+            let ancestor = element;
+            ancestor && ancestor !== modal;
+            ancestor = ancestor.parentElement
+          ) {
+            depthWithinModal++;
+          }
+        }
+
+        return [
+          {
+            element,
+            rect,
+            maxScroll,
+            category,
+            focusDistance,
+            depthWithinModal,
+          },
+        ];
+      })
+      .sort(
+        (left, right) =>
+          right.category - left.category ||
+          (left.category === 5 || left.category === 3
+            ? left.focusDistance - right.focusDistance
+            : right.depthWithinModal - left.depthWithinModal) ||
+          right.rect.area - left.rect.area,
+      );
+
+    const candidate = candidates[0];
+    if (candidate) {
+      const { element, maxScroll } = candidate;
+      const distance = Math.max(1, Math.round(element.clientHeight * 0.85));
+      const previousScrollTop = element.scrollTop;
+      element.scrollTop =
+        scrollDirection === "down"
+          ? Math.min(maxScroll, previousScrollTop + distance)
+          : Math.max(0, previousScrollTop - distance);
+      return {
+        name:
+          element.getAttribute("aria-label") ||
+          element.getAttribute("role") ||
+          element.tagName.toLowerCase(),
+        moved: element.scrollTop !== previousScrollTop,
+        position: element.scrollTop,
+      };
+    }
+
+    if (modalIsVisible) {
+      return {
+        name: "modal",
+        moved: false,
+        position: null,
+      };
+    }
+
+    const maxRootScroll = root.scrollHeight - root.clientHeight;
+    const previousRootScroll = root.scrollTop;
+    const rootDistance = Math.max(1, Math.round(viewport.height * 0.85));
+    root.scrollTop =
+      scrollDirection === "down"
+        ? Math.min(maxRootScroll, previousRootScroll + rootDistance)
+        : Math.max(0, previousRootScroll - rootDistance);
+    return {
+      name: "page",
+      moved: root.scrollTop !== previousRootScroll,
+      position: root.scrollTop,
+    };
+  }, direction);
+
   await activePage.waitForTimeout(100);
-  return await describePage(activePage);
+  const pageResult = await describePage(activePage);
+  return [
+    `Scroll target: ${scrollTarget.name}${scrollTarget.moved ? `; scroll position: ${scrollTarget.position}` : "; already at the boundary"}`,
+    pageResult,
+  ].join("\n");
 };
 
 const makeTool = (name, description, properties, required, executor) => ({
@@ -566,7 +818,7 @@ export const tools = [
   ),
   makeTool(
     "scroll_page",
-    "Scroll the current page by about 85% of the viewport height and return changes to visible text and controls. Direction defaults to down; use up to revisit the previous area.",
+    "Scroll the focused or most relevant visible scrollable container (such as a modal or popup) by about 85% of its visible height, then return visible text and control changes. Falls back to the page when no inner container can scroll. Direction defaults to down; use up to revisit the previous area.",
     {
       direction: {
         type: "string",
