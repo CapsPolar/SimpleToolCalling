@@ -93,6 +93,7 @@ export class ChatCLI {
               results.push({
                 name: call.name,
                 content,
+                result: toolResult,
                 call,
               });
             }

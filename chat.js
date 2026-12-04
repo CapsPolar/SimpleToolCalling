@@ -120,11 +120,20 @@ export class ChatWithTools {
   }
 
   appendToolResults(turnMessages, results) {
+    const text = results
+      .map(({ name, content }) => `Tool result (${name}):\n${content}`)
+      .join("\n\n");
+    const images = results
+      .map(({ result }) => result)
+      .filter((result) => result?.type === "image");
     turnMessages.push({
       role: "user",
-      content: results
-        .map(({ name, content }) => `Tool result (${name}):\n${content}`)
-        .join("\n\n"),
+      content: images.length
+        ? [
+            { type: "text", text },
+            ...images.map((image) => this.createImagePart(image)),
+          ]
+        : text,
     });
   }
 
@@ -142,9 +151,28 @@ export class ChatWithTools {
   }
 
   formatToolResult(result) {
+    if (result?.type === "image") {
+      return `Loaded image "${result.fileName}" (${result.mediaType}) into the model context.`;
+    }
     return typeof result === "string"
       ? result
       : (JSON.stringify(result, null, 2) ?? String(result));
+  }
+
+  createImagePart(image) {
+    if (
+      typeof image.mediaType !== "string" ||
+      typeof image.data !== "string" ||
+      !image.data
+    ) {
+      throw new Error("Image tool result is missing its media type or data.");
+    }
+    return {
+      type: "image_url",
+      image_url: {
+        url: `data:${image.mediaType};base64,${image.data}`,
+      },
+    };
   }
 }
 
@@ -177,11 +205,28 @@ export class ToolSupportingModelChatWithTools extends ChatWithTools {
   }
 
   appendToolResults(turnMessages, results) {
-    for (const { content, call } of results) {
+    const images = [];
+    for (const { content, call, result } of results) {
       turnMessages.push({
         role: "tool",
         tool_call_id: call.id,
         content,
+      });
+      if (result?.type === "image") {
+        images.push(result);
+      }
+    }
+
+    if (images.length > 0) {
+      turnMessages.push({
+        role: "user",
+        content: [
+          {
+            type: "text",
+            text: "The following image(s) were loaded into the model context.",
+          },
+          ...images.map((image) => this.createImagePart(image)),
+        ],
       });
     }
   }

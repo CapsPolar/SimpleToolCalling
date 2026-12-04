@@ -9,7 +9,7 @@ The entry point configures a `TreeCompactor`. If the API reports a token or cont
 `ChatCLI` streams assistant responses as plain text. Use `MarkdownChatCLI` from `cli.js` to stream and format Markdown as the response arrives.
 
 ### Configuration
-The code itself is the configuration. The example tools in `tools.js` include the current time and reading UTF-8 text files (relative to the project directory, up to 1 MiB). Choose Ollama or Llama.cpp in `index.js`; their default endpoints and model are set in `api.js`. Add your custom tools to tools.js to add more tools.
+The code itself is the configuration. The example tools in `tools.js` include the current time, reading UTF-8 text files (relative to the project directory, up to 1 MiB), and loading PNG, JPEG, GIF, or WebP images (up to 10 MiB) into the model context. Ask the model to call `load_image` with a relative image path; the chat classes then send the image as a base64 data URL alongside the tool result. Image understanding depends on the selected model and server supporting vision input. Choose Ollama or Llama.cpp in `index.js`; their default endpoints and model are set in `api.js`. Add your custom tools to `tools.js` to add more tools.
 
 ### AI engines
 The app supports local Llama.cpp and Ollama models. Select the matching API (`LlamaAPI` or `OllamaAPI`) in `index.js`.
