@@ -1,6 +1,10 @@
 import { chromium } from "playwright";
 
 const maxPageTextLength = 12_000;
+const pageStabilityDelayMs = 1_000;
+const pageStabilityIntervalMs = 2_000;
+const pageStabilityPollIntervalMs = 250;
+const pageStabilityTimeoutMs = 60_000;
 const interactiveControlSelector =
   'input:not([type="hidden"]), textarea, select, button, a[href], [role="button"], [role="link"], [role="searchbox"], [contenteditable="true"]';
 let browser;
@@ -378,6 +382,74 @@ const waitForRenderedPage = async (activePage) => {
   }
 };
 
+const waitForVisualStability = async (activePage) => {
+  await activePage.waitForTimeout(pageStabilityDelayMs);
+
+  await activePage.evaluate(
+    ({ stabilityInterval, pollInterval, timeout }) =>
+      new Promise((resolve, reject) => {
+        let stableSince = performance.now();
+        let pollTimer;
+        let timeoutTimer;
+        const observer = new MutationObserver(() => {
+          stableSince = performance.now();
+        });
+
+        const cleanup = () => {
+          observer.disconnect();
+          window.removeEventListener("load", resetStability, true);
+          window.removeEventListener("resize", resetStability);
+          window.removeEventListener("scroll", resetStability, true);
+          clearInterval(pollTimer);
+          clearTimeout(timeoutTimer);
+        };
+        const resetStability = () => {
+          stableSince = performance.now();
+        };
+
+        observer.observe(document.documentElement, {
+          attributes: true,
+          childList: true,
+          characterData: true,
+          subtree: true,
+        });
+        window.addEventListener("load", resetStability, true);
+        window.addEventListener("resize", resetStability);
+        window.addEventListener("scroll", resetStability, true);
+
+        pollTimer = setInterval(() => {
+          const hasRunningFiniteAnimation = document
+            .getAnimations()
+            .some(
+              (animation) =>
+                animation.playState === "running" &&
+                animation.effect?.getTiming().iterations !== Infinity,
+            );
+          if (hasRunningFiniteAnimation) {
+            resetStability();
+          } else if (performance.now() - stableSince >= stabilityInterval) {
+            cleanup();
+            resolve();
+          }
+        }, pollInterval);
+
+        timeoutTimer = setTimeout(() => {
+          cleanup();
+          reject(
+            new Error(
+              `Page did not remain visually stable for ${stabilityInterval} ms within ${timeout} ms.`,
+            ),
+          );
+        }, timeout);
+      }),
+    {
+      stabilityInterval: pageStabilityIntervalMs,
+      pollInterval: pageStabilityPollIntervalMs,
+      timeout: pageStabilityTimeoutMs,
+    },
+  );
+};
+
 const openUrl = async ({ url }) => {
   const input = requireString(url, "open_url");
   let parsedUrl;
@@ -404,6 +476,7 @@ const openUrl = async ({ url }) => {
   previousPageUrl = undefined;
   previousControls = undefined;
   previousControlsUrl = undefined;
+  await waitForVisualStability(activePage);
   const pageDetails = await describePage(activePage);
   const readinessWarning = renderedPageReady
     ? ""
@@ -522,7 +595,7 @@ const useControl = async ({ ref, action, value, key }) => {
     await locator.press(keyToPress, { timeout: 10_000 });
   }
 
-  await activePage.waitForTimeout(250);
+  await waitForVisualStability(activePage);
   return await describePage(activePage);
 };
 
@@ -745,7 +818,7 @@ const scrollPage = async ({ direction = "down" }) => {
     };
   }, direction);
 
-  await activePage.waitForTimeout(100);
+  await waitForVisualStability(activePage);
   const pageResult = await describePage(activePage);
   return [
     `Scroll target: ${scrollTarget.name}${scrollTarget.moved ? `; scroll position: ${scrollTarget.position}` : "; already at the boundary"}`,
@@ -782,7 +855,7 @@ const makeTool = (name, description, properties, required, executor) => ({
 export const tools = [
   makeTool(
     "open_url",
-    "Open an HTTP(S) URL in the visible browser and return the page title, URL, status, visible viewport text, and visible interactive controls. Later browser actions return only changes to visible text and controls.",
+    "Open an HTTP(S) URL in the visible browser. After rendered content appears, wait for the viewport to remain visually unchanged before returning the page title, URL, status, visible text, and controls. Later browser actions also wait for visual stability before returning changes.",
     {
       url: {
         type: "string",
@@ -794,7 +867,7 @@ export const tools = [
   ),
   makeTool(
     "use_control",
-    "Act on a currently visible control reference returned by open_url or a previous browser action: click it, fill a text field, or press a keyboard key such as Enter. Each action returns changes to visible page text and controls. References stay stable while their controls remain visible.",
+    "Act on a currently visible control reference returned by open_url or a previous browser action: click it, fill a text field, or press a keyboard key such as Enter. Wait for the viewport to remain visually unchanged before returning page text and control changes. References stay stable while their controls remain visible.",
     {
       ref: {
         type: "string",
@@ -818,7 +891,7 @@ export const tools = [
   ),
   makeTool(
     "scroll_page",
-    "Scroll the focused or most relevant visible scrollable container (such as a modal or popup) by about 85% of its visible height, then return visible text and control changes. Falls back to the page when no inner container can scroll. Direction defaults to down; use up to revisit the previous area.",
+    "Scroll the focused or most relevant visible scrollable container (such as a modal or popup) by about 85% of its visible height, then wait for the viewport to remain visually unchanged before returning text and control changes. Falls back to the page when no inner container can scroll. Direction defaults to down; use up to revisit the previous area.",
     {
       direction: {
         type: "string",
