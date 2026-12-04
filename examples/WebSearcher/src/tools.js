@@ -5,6 +5,10 @@ let browser;
 let page;
 let controlReferences = new Map();
 let nextControlReference = 1;
+let previousPageText;
+let previousPageUrl;
+let previousControls;
+let previousControlsUrl;
 
 const isRecord = (value) =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -31,6 +35,86 @@ const requireOpenPage = () => {
     throw new Error("No browser page is open. Call open_url first.");
   }
   return page;
+};
+
+const getTextDelta = (previousText, currentText) => {
+  const previousWords = previousText ? previousText.split(/\s+/) : [];
+  const currentWords = currentText ? currentText.split(/\s+/) : [];
+  let prefixLength = 0;
+  while (
+    prefixLength < previousWords.length &&
+    prefixLength < currentWords.length &&
+    previousWords[prefixLength] === currentWords[prefixLength]
+  ) {
+    prefixLength++;
+  }
+
+  let suffixLength = 0;
+  while (
+    suffixLength < previousWords.length - prefixLength &&
+    suffixLength < currentWords.length - prefixLength &&
+    previousWords[previousWords.length - suffixLength - 1] ===
+      currentWords[currentWords.length - suffixLength - 1]
+  ) {
+    suffixLength++;
+  }
+
+  return {
+    removed: previousWords
+      .slice(prefixLength, previousWords.length - suffixLength)
+      .join(" "),
+    added: currentWords
+      .slice(prefixLength, currentWords.length - suffixLength)
+      .join(" "),
+  };
+};
+
+const getControlDelta = (previous, current) => {
+  if (previous === undefined) {
+    return current.length
+      ? `Visible controls (initial snapshot):\n${JSON.stringify(current, null, 2)}`
+      : "No visible interactive controls found.";
+  }
+
+  const previousByRef = new Map(previous.map((control) => [control.ref, control]));
+  const currentByRef = new Map(current.map((control) => [control.ref, control]));
+  const added = current.filter((control) => !previousByRef.has(control.ref));
+  const removed = previous.filter((control) => !currentByRef.has(control.ref));
+  const changed = [];
+
+  for (const control of current) {
+    const oldControl = previousByRef.get(control.ref);
+    if (!oldControl) {
+      continue;
+    }
+
+    const changes = {};
+    for (const key of new Set([
+      ...Object.keys(oldControl),
+      ...Object.keys(control),
+    ])) {
+      if (key !== "ref" && oldControl[key] !== control[key]) {
+        changes[key] = { from: oldControl[key], to: control[key] };
+      }
+    }
+    if (Object.keys(changes).length) {
+      changed.push({ ref: control.ref, changes });
+    }
+  }
+
+  const sections = [];
+  if (added.length) {
+    sections.push(`Added:\n${JSON.stringify(added, null, 2)}`);
+  }
+  if (removed.length) {
+    sections.push(`Removed:\n${JSON.stringify(removed, null, 2)}`);
+  }
+  if (changed.length) {
+    sections.push(`Changed:\n${JSON.stringify(changed, null, 2)}`);
+  }
+  return sections.length
+    ? `Visible control changes since the previous inspection:\n${sections.join("\n")}`
+    : "No visible control changes since the previous inspection.";
 };
 
 const getViewportVisibleIndexes = (elements) => {
@@ -219,12 +303,35 @@ const describePage = async (activePage) => {
   const displayedText = clipped
     ? `${text.slice(0, maxPageTextLength)}\n\n[Visible page text truncated.]`
     : text;
+  const isInitialSnapshot = previousPageUrl !== url || previousPageText === undefined;
+  const textDelta = isInitialSnapshot
+    ? null
+    : getTextDelta(previousPageText, displayedText);
+  previousPageUrl = url;
+  previousPageText = displayedText;
+
+  let textDescription;
+  if (isInitialSnapshot) {
+    textDescription = `Visible page text (initial snapshot):\n${displayedText || "(No visible page text.)"}`;
+  } else if (!textDelta.removed && !textDelta.added) {
+    textDescription = "Visible page text: no changes since the previous page result.";
+  } else {
+    const changes = [];
+    if (textDelta.removed) {
+      changes.push(`Removed:\n${textDelta.removed}`);
+    }
+    if (textDelta.added) {
+      changes.push(`Added:\n${textDelta.added}`);
+    }
+    textDescription = `Visible page text changes since the previous page result:\n${changes.join("\n")}`;
+  }
+
   return [
     `Title: ${title || "(untitled)"}`,
     `URL: ${url}`,
     `Viewport: ${viewport.width}x${viewport.height}; scroll position: ${viewport.scrollX}, ${viewport.scrollY}`,
     "",
-    displayedText || "(No visible page text.)",
+    textDescription,
   ].join("\n");
 };
 
@@ -249,6 +356,10 @@ const openUrl = async ({ url }) => {
     timeout: 30_000,
   });
   controlReferences.clear();
+  previousPageText = undefined;
+  previousPageUrl = undefined;
+  previousControls = undefined;
+  previousControlsUrl = undefined;
   const pageDetails = await describePage(activePage);
   return `${response ? `HTTP status: ${response.status()}\n` : ""}${pageDetails}`;
 };
@@ -257,15 +368,31 @@ const readPage = async () => describePage(requireOpenPage());
 
 const inspectControls = async () => {
   const activePage = requireOpenPage();
+  const currentUrl = activePage.url();
+  if (previousControlsUrl !== currentUrl) {
+    controlReferences.clear();
+    previousControls = undefined;
+    previousControlsUrl = currentUrl;
+  }
+
   const locator = activePage.locator(
     'input:not([type="hidden"]), textarea, select, button, a[href], [role="button"], [role="link"], [role="searchbox"], [contenteditable="true"]',
   );
   const visibleIndexes = await locator.evaluateAll(getViewportVisibleIndexes);
-  const controls = await locator.evaluateAll(
-    (nodes, { indexes, firstReferenceNumber }) =>
-      indexes.map((nodeIndex, index) => {
+  const { controls, nextReferenceNumber } = await locator.evaluateAll(
+    (nodes, { indexes, firstReferenceNumber, knownReferences }) => {
+      let nextRefNumber = firstReferenceNumber;
+      const assignedReferences = new Set();
+      const currentControls = indexes.map((nodeIndex) => {
         const element = nodes[nodeIndex];
-        const ref = `c${firstReferenceNumber + index}`;
+        const existingRef = element.getAttribute("data-websearcher-control-ref");
+        const canReuseReference =
+          knownReferences.includes(existingRef) &&
+          !assignedReferences.has(existingRef);
+        const ref = canReuseReference
+          ? existingRef
+          : `c${nextRefNumber++}`;
+        assignedReferences.add(ref);
         element.setAttribute("data-websearcher-control-ref", ref);
         const label = element.labels?.[0]?.innerText?.trim();
         return {
@@ -289,23 +416,33 @@ const inspectControls = async () => {
               "disabled" in element ? Boolean(element.disabled) : undefined,
           },
         };
-      }),
-    { indexes: visibleIndexes, firstReferenceNumber: nextControlReference },
+      });
+      return {
+        controls: currentControls,
+        nextReferenceNumber: nextRefNumber,
+      };
+    },
+    {
+      indexes: visibleIndexes,
+      firstReferenceNumber: nextControlReference,
+      knownReferences: [...controlReferences.keys()],
+    },
   );
+  nextControlReference = nextReferenceNumber;
 
-  controlReferences = new Map();
+  const currentReferences = new Map();
   for (const { ref, details } of controls) {
-    nextControlReference++;
-    controlReferences.set(ref, details);
+    currentReferences.set(ref, details);
   }
+  const currentControls = controls.map(({ ref, details }) => ({
+    ref,
+    ...details,
+  }));
+  const description = getControlDelta(previousControls, currentControls);
+  controlReferences = currentReferences;
+  previousControls = currentControls;
 
-  return controls.length
-    ? JSON.stringify(
-        controls.map(({ ref, details }) => ({ ref, ...details })),
-        null,
-        2,
-      )
-    : "No visible interactive controls found.";
+  return description;
 };
 
 const useControl = async ({ ref, action, value, key }) => {
@@ -343,7 +480,6 @@ const useControl = async ({ ref, action, value, key }) => {
     await locator.press(keyToPress, { timeout: 10_000 });
   }
 
-  controlReferences.clear();
   await activePage.waitForTimeout(250);
   return await describePage(activePage);
 };
@@ -357,7 +493,6 @@ const clickElement = async ({ selector }) => {
     throw new Error("click_element did not match an element in the viewport.");
   }
   await locator.nth(visibleIndexes[0]).click({ timeout: 10_000 });
-  controlReferences.clear();
   return await describePage(activePage);
 };
 
@@ -380,7 +515,6 @@ const scrollPage = async ({ direction, pixels = 600 }) => {
     direction === "down" ? pixels : -pixels,
   );
   await activePage.waitForTimeout(100);
-  controlReferences.clear();
   return await describePage(activePage);
 };
 
@@ -413,7 +547,7 @@ const makeTool = (name, description, properties, required, executor) => ({
 export const tools = [
   makeTool(
     "open_url",
-    "Open an HTTP(S) URL in the visible browser and return the page title, URL, status, and text currently visible in the viewport.",
+    "Open an HTTP(S) URL in the visible browser and return the page title, URL, status, and an initial snapshot of visible viewport text. Later page results contain only text changes.",
     {
       url: {
         type: "string",
@@ -425,21 +559,21 @@ export const tools = [
   ),
   makeTool(
     "read_page",
-    "Read the title, current URL, and text currently visible in the viewport.",
+    "Read the title, current URL, and changes to text currently visible in the viewport since the previous page result.",
     {},
     [],
     readPage,
   ),
   makeTool(
     "inspect_controls",
-    "List interactive page controls currently visible in the viewport, with stable references, labels, types, placeholders, names, current values, and disabled states. Call again after using a control or when the page changes.",
+    "Report the initial list or changes to interactive controls currently visible in the viewport, including stable references, labels, types, placeholders, names, current values, and disabled states. References remain valid across actions while the same controls stay visible. Call again after an action or when the page changes.",
     {},
     [],
     inspectControls,
   ),
   makeTool(
     "use_control",
-    "Act on a control reference returned by inspect_controls: click it, fill a text field, or press a keyboard key such as Enter. Reinspect controls after any action because references are refreshed.",
+    "Act on a control reference returned by inspect_controls: click it, fill a text field, or press a keyboard key such as Enter. References stay stable while their controls remain visible; reinspect to learn about control changes.",
     {
       ref: {
         type: "string",
@@ -463,7 +597,7 @@ export const tools = [
   ),
   makeTool(
     "click_element",
-    "Click the first currently visible page element matching a CSS selector, then return the resulting page title, URL, and viewport text.",
+    "Click the first currently visible page element matching a CSS selector, then return only changes to the resulting viewport text.",
     {
       selector: {
         type: "string",
@@ -475,7 +609,7 @@ export const tools = [
   ),
   makeTool(
     "scroll_page",
-    "Scroll the current page up or down by a number of pixels, then return the text currently visible in the viewport.",
+    "Scroll the current page up or down by a number of pixels, then return only changes to viewport text.",
     {
       direction: {
         type: "string",
