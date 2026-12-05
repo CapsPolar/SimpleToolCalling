@@ -47,13 +47,18 @@ class FaceOffAgentsCLI extends MarkdownChatCLI {
 
   async askVerifier(messages, executorMessage) {
     messages.push({ role: "user", content: executorMessage });
-    const reply = await this.api.sendMessage(
-      [{ role: "system", content: verifierPrompt }, ...messages],
-      () => {},
-    );
-    const content = reply.content.trim();
-    stdout.write(`verifier> ${content}\n`);
-    return content;
+    stdout.write("verifier> ");
+    try {
+      const reply = await this.api.sendMessage(
+        [{ role: "system", content: verifierPrompt }, ...messages],
+        (delta) => stdout.write(delta),
+      );
+      stdout.write("\n");
+      return reply.content.trim();
+    } catch (error) {
+      stdout.write("\n");
+      throw error;
+    }
   }
 
   async run() {
