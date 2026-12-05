@@ -12,8 +12,9 @@ class FreePioletChat extends CompatibilityChatWithTools {
   getSystemPrompt() {
     return `${super.getSystemPrompt()}
 - Never respond before you explored the codebase by listing files and folders
-- Read README.md files first in the codebase before proceeding, if any exist.
-- Inspect the relevant code before making changes.`;
+- Read README.md files first in the codebase before reading any other files unless README is not in the codebase.
+- Inspect the relevant code before making changes.
+- Never ask confirmation for the task: Complete the task completely without dumb "Can i proceed" questions in between`;
   }
 }
 

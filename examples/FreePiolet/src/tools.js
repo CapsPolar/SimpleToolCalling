@@ -454,260 +454,260 @@ export const tools = [
       return `Successfully edited "${filePath}".`;
     },
   },
-  {
-    definition: {
-      type: "function",
-      function: {
-        name: "create_directory",
-        description:
-          "Creates a directory at the specified path, including missing parent directories. Use a path relative to the current working directory; absolute paths are not accepted.",
-        parameters: {
-          type: "object",
-          properties: {
-            path: {
-              type: "string",
-              description: "Directory path relative to the current working directory, such as 'src/new-folder'.",
-            },
-          },
-          required: ["path"],
-        },
-      },
-    },
-    executor: async ({ path }) => {
-      if (typeof path !== "string" || !path.trim()) {
-        throw new Error("create_directory requires a non-empty path.");
-      }
+  // {
+  //   definition: {
+  //     type: "function",
+  //     function: {
+  //       name: "create_directory",
+  //       description:
+  //         "Creates a directory at the specified path, including missing parent directories. Use a path relative to the current working directory; absolute paths are not accepted.",
+  //       parameters: {
+  //         type: "object",
+  //         properties: {
+  //           path: {
+  //             type: "string",
+  //             description: "Directory path relative to the current working directory, such as 'src/new-folder'.",
+  //           },
+  //         },
+  //         required: ["path"],
+  //       },
+  //     },
+  //   },
+  //   executor: async ({ path }) => {
+  //     if (typeof path !== "string" || !path.trim()) {
+  //       throw new Error("create_directory requires a non-empty path.");
+  //     }
 
-      const workingDirectory = await realpath(process.cwd());
-      const directoryPath = resolveWorkingDirectoryPath(
-        workingDirectory,
-        path,
-        "create_directory",
-      );
-      await findExistingPathWithinWorkingDirectory(
-        workingDirectory,
-        directoryPath,
-        "create_directory",
-      );
-      await mkdir(directoryPath, { recursive: true });
-      const actualPath = await realpath(directoryPath);
-      assertWithinWorkingDirectory(
-        workingDirectory,
-        actualPath,
-        "create_directory",
-      );
-      return `Successfully created directory "${path}".`;
-    },
-  },
-  {
-    definition: {
-      type: "function",
-      function: {
-        name: "delete_file",
-        description:
-          "Deletes a file at the specified path. Use a path relative to the current working directory; absolute paths are not accepted.",
-        parameters: {
-          type: "object",
-          properties: {
-            filePath: {
-              type: "string",
-              description: "Path to the file relative to the current working directory.",
-            },
-          },
-          required: ["filePath"],
-        },
-      },
-    },
-    executor: async ({ filePath, path }) => {
-      filePath ??= path;
-      if (typeof filePath !== "string" || !filePath.trim()) {
-        throw new Error("delete_file requires a non-empty filePath.");
-      }
+  //     const workingDirectory = await realpath(process.cwd());
+  //     const directoryPath = resolveWorkingDirectoryPath(
+  //       workingDirectory,
+  //       path,
+  //       "create_directory",
+  //     );
+  //     await findExistingPathWithinWorkingDirectory(
+  //       workingDirectory,
+  //       directoryPath,
+  //       "create_directory",
+  //     );
+  //     await mkdir(directoryPath, { recursive: true });
+  //     const actualPath = await realpath(directoryPath);
+  //     assertWithinWorkingDirectory(
+  //       workingDirectory,
+  //       actualPath,
+  //       "create_directory",
+  //     );
+  //     return `Successfully created directory "${path}".`;
+  //   },
+  // },
+  // {
+  //   definition: {
+  //     type: "function",
+  //     function: {
+  //       name: "delete_file",
+  //       description:
+  //         "Deletes a file at the specified path. Use a path relative to the current working directory; absolute paths are not accepted.",
+  //       parameters: {
+  //         type: "object",
+  //         properties: {
+  //           filePath: {
+  //             type: "string",
+  //             description: "Path to the file relative to the current working directory.",
+  //           },
+  //         },
+  //         required: ["filePath"],
+  //       },
+  //     },
+  //   },
+  //   executor: async ({ filePath, path }) => {
+  //     filePath ??= path;
+  //     if (typeof filePath !== "string" || !filePath.trim()) {
+  //       throw new Error("delete_file requires a non-empty filePath.");
+  //     }
 
-      const workingDirectory = await realpath(process.cwd());
-      const requestedPath = resolveWorkingDirectoryPath(
-        workingDirectory,
-        filePath,
-        "delete_file",
-      );
-      let actualParentPath;
-      try {
-        actualParentPath = await realpath(dirname(requestedPath));
-      } catch (error) {
-        if (error.code === "ENOENT" || error.code === "ENOTDIR") {
-          throw new Error(`delete_file could not find "${filePath}".`);
-        }
-        throw error;
-      }
-      assertWithinWorkingDirectory(
-        workingDirectory,
-        actualParentPath,
-        "delete_file",
-      );
-      const filePathResolved = resolve(
-        actualParentPath,
-        basename(requestedPath),
-      );
-      let fileStats;
-      try {
-        fileStats = await lstat(filePathResolved);
-      } catch (error) {
-        if (error.code === "ENOENT") {
-          throw new Error(`delete_file could not find "${filePath}".`);
-        }
-        throw error;
-      }
-      if (!fileStats.isFile()) {
-        throw new Error("delete_file requires a regular, non-symlink file.");
-      }
+  //     const workingDirectory = await realpath(process.cwd());
+  //     const requestedPath = resolveWorkingDirectoryPath(
+  //       workingDirectory,
+  //       filePath,
+  //       "delete_file",
+  //     );
+  //     let actualParentPath;
+  //     try {
+  //       actualParentPath = await realpath(dirname(requestedPath));
+  //     } catch (error) {
+  //       if (error.code === "ENOENT" || error.code === "ENOTDIR") {
+  //         throw new Error(`delete_file could not find "${filePath}".`);
+  //       }
+  //       throw error;
+  //     }
+  //     assertWithinWorkingDirectory(
+  //       workingDirectory,
+  //       actualParentPath,
+  //       "delete_file",
+  //     );
+  //     const filePathResolved = resolve(
+  //       actualParentPath,
+  //       basename(requestedPath),
+  //     );
+  //     let fileStats;
+  //     try {
+  //       fileStats = await lstat(filePathResolved);
+  //     } catch (error) {
+  //       if (error.code === "ENOENT") {
+  //         throw new Error(`delete_file could not find "${filePath}".`);
+  //       }
+  //       throw error;
+  //     }
+  //     if (!fileStats.isFile()) {
+  //       throw new Error("delete_file requires a regular, non-symlink file.");
+  //     }
 
-      await unlink(filePathResolved);
-      return `Successfully deleted file "${filePath}".`;
-    },
-  },
-  {
-    definition: {
-      type: "function",
-      function: {
-        name: "delete_folder",
-        description:
-          "Deletes a directory and all of its contents. Use a path relative to the current working directory; absolute paths are not accepted.",
-        parameters: {
-          type: "object",
-          properties: {
-            folderPath: {
-              type: "string",
-              description:
-                "Path to the folder relative to the current working directory.",
-            },
-          },
-          required: ["folderPath"],
-        },
-      },
-    },
-    executor: async ({ folderPath, path }) => {
-      folderPath ??= path;
-      if (typeof folderPath !== "string" || !folderPath.trim()) {
-        throw new Error("delete_folder requires a non-empty folderPath.");
-      }
+  //     await unlink(filePathResolved);
+  //     return `Successfully deleted file "${filePath}".`;
+  //   },
+  // },
+  // {
+  //   definition: {
+  //     type: "function",
+  //     function: {
+  //       name: "delete_folder",
+  //       description:
+  //         "Deletes a directory and all of its contents. Use a path relative to the current working directory; absolute paths are not accepted.",
+  //       parameters: {
+  //         type: "object",
+  //         properties: {
+  //           folderPath: {
+  //             type: "string",
+  //             description:
+  //               "Path to the folder relative to the current working directory.",
+  //           },
+  //         },
+  //         required: ["folderPath"],
+  //       },
+  //     },
+  //   },
+  //   executor: async ({ folderPath, path }) => {
+  //     folderPath ??= path;
+  //     if (typeof folderPath !== "string" || !folderPath.trim()) {
+  //       throw new Error("delete_folder requires a non-empty folderPath.");
+  //     }
 
-      const workingDirectory = await realpath(process.cwd());
-      const requestedPath = resolveWorkingDirectoryPath(
-        workingDirectory,
-        folderPath,
-        "delete_folder",
-      );
-      if (requestedPath === workingDirectory) {
-        throw new Error("delete_folder cannot delete the working directory.");
-      }
-      let actualParentPath;
-      try {
-        actualParentPath = await realpath(dirname(requestedPath));
-      } catch (error) {
-        if (error.code === "ENOENT" || error.code === "ENOTDIR") {
-          throw new Error(`delete_folder could not find "${folderPath}".`);
-        }
-        throw error;
-      }
-      assertWithinWorkingDirectory(
-        workingDirectory,
-        actualParentPath,
-        "delete_folder",
-      );
-      const folderPathResolved = resolve(
-        actualParentPath,
-        basename(requestedPath),
-      );
-      let folderStats;
-      try {
-        folderStats = await lstat(folderPathResolved);
-      } catch (error) {
-        if (error.code === "ENOENT") {
-          throw new Error(`delete_folder could not find "${folderPath}".`);
-        }
-        throw error;
-      }
-      if (!folderStats.isDirectory()) {
-        throw new Error("delete_folder requires a directory, not a file or symlink.");
-      }
+  //     const workingDirectory = await realpath(process.cwd());
+  //     const requestedPath = resolveWorkingDirectoryPath(
+  //       workingDirectory,
+  //       folderPath,
+  //       "delete_folder",
+  //     );
+  //     if (requestedPath === workingDirectory) {
+  //       throw new Error("delete_folder cannot delete the working directory.");
+  //     }
+  //     let actualParentPath;
+  //     try {
+  //       actualParentPath = await realpath(dirname(requestedPath));
+  //     } catch (error) {
+  //       if (error.code === "ENOENT" || error.code === "ENOTDIR") {
+  //         throw new Error(`delete_folder could not find "${folderPath}".`);
+  //       }
+  //       throw error;
+  //     }
+  //     assertWithinWorkingDirectory(
+  //       workingDirectory,
+  //       actualParentPath,
+  //       "delete_folder",
+  //     );
+  //     const folderPathResolved = resolve(
+  //       actualParentPath,
+  //       basename(requestedPath),
+  //     );
+  //     let folderStats;
+  //     try {
+  //       folderStats = await lstat(folderPathResolved);
+  //     } catch (error) {
+  //       if (error.code === "ENOENT") {
+  //         throw new Error(`delete_folder could not find "${folderPath}".`);
+  //       }
+  //       throw error;
+  //     }
+  //     if (!folderStats.isDirectory()) {
+  //       throw new Error("delete_folder requires a directory, not a file or symlink.");
+  //     }
 
-      await rm(folderPathResolved, { recursive: true });
-      return `Successfully deleted folder "${folderPath}".`;
-    },
-  },
-  {
-    definition: {
-      type: "function",
-      function: {
-        name: "git_commit",
-        description:
-          "Stages all changes in the current Git repository and creates a commit with the provided message and body. Adds FreePiolet as a co-author.",
-        parameters: {
-          type: "object",
-          properties: {
-            message: {
-              type: "string",
-              description: "Short commit subject line.",
-            },
-            body: {
-              type: "string",
-              description: "Commit description/body.",
-            },
-          },
-          required: ["message", "body"],
-        },
-      },
-    },
-    executor: async ({ message, body }) => {
-      if (typeof message !== "string" || !message.trim()) {
-        throw new Error("git_commit requires a non-empty message.");
-      }
-      if (typeof body !== "string") {
-        throw new Error("git_commit requires body as a string.");
-      }
+  //     await rm(folderPathResolved, { recursive: true });
+  //     return `Successfully deleted folder "${folderPath}".`;
+  //   },
+  // },
+  // {
+  //   definition: {
+  //     type: "function",
+  //     function: {
+  //       name: "git_commit",
+  //       description:
+  //         "Stages all changes in the current Git repository and creates a commit with the provided message and body. Adds FreePiolet as a co-author.",
+  //       parameters: {
+  //         type: "object",
+  //         properties: {
+  //           message: {
+  //             type: "string",
+  //             description: "Short commit subject line.",
+  //           },
+  //           body: {
+  //             type: "string",
+  //             description: "Commit description/body.",
+  //           },
+  //         },
+  //         required: ["message", "body"],
+  //       },
+  //     },
+  //   },
+  //   executor: async ({ message, body }) => {
+  //     if (typeof message !== "string" || !message.trim()) {
+  //       throw new Error("git_commit requires a non-empty message.");
+  //     }
+  //     if (typeof body !== "string") {
+  //       throw new Error("git_commit requires body as a string.");
+  //     }
 
-      let changesStaged = false;
-      try {
-        const workingDirectory = await realpath(process.cwd());
-        const { stdout: repositoryRootOutput } = await execGit(
-          "git",
-          ["rev-parse", "--show-toplevel"],
-          { cwd: workingDirectory },
-        );
-        const repositoryRoot = repositoryRootOutput.trim();
-        if (!repositoryRoot) {
-          throw new Error("Git did not return the repository root.");
-        }
+  //     let changesStaged = false;
+  //     try {
+  //       const workingDirectory = await realpath(process.cwd());
+  //       const { stdout: repositoryRootOutput } = await execGit(
+  //         "git",
+  //         ["rev-parse", "--show-toplevel"],
+  //         { cwd: workingDirectory },
+  //       );
+  //       const repositoryRoot = repositoryRootOutput.trim();
+  //       if (!repositoryRoot) {
+  //         throw new Error("Git did not return the repository root.");
+  //       }
 
-        await execGit("git", ["add", "--all"], { cwd: repositoryRoot });
-        changesStaged = true;
-        const commitBody = body
-          .split(/\r?\n/)
-          .some((line) => line.trim() === coAuthorTrailer)
-          ? body
-          : `${body.trimEnd()}${body.trimEnd() ? "\n\n" : ""}${coAuthorTrailer}`;
-        const { stdout, stderr } = await execGit(
-          "git",
-          ["commit", "-m", message, "-m", commitBody],
-          { cwd: repositoryRoot },
-        );
-        return `Git commit created successfully.\n${stdout.trim() || stderr.trim()}`;
-      } catch (error) {
-        const detail =
-          typeof error === "object" &&
-            error !== null &&
-            "stderr" in error &&
-            typeof error.stderr === "string" &&
-            error.stderr.trim()
-            ? error.stderr.trim()
-            : error instanceof Error
-              ? error.message
-              : String(error);
-        const stagedNotice = changesStaged
-          ? " All changes were staged, but no commit was created."
-          : "";
-        return `Error: Git commit failed: ${detail}.${stagedNotice}`;
-      }
-    },
-  },
+  //       await execGit("git", ["add", "--all"], { cwd: repositoryRoot });
+  //       changesStaged = true;
+  //       const commitBody = body
+  //         .split(/\r?\n/)
+  //         .some((line) => line.trim() === coAuthorTrailer)
+  //         ? body
+  //         : `${body.trimEnd()}${body.trimEnd() ? "\n\n" : ""}${coAuthorTrailer}`;
+  //       const { stdout, stderr } = await execGit(
+  //         "git",
+  //         ["commit", "-m", message, "-m", commitBody],
+  //         { cwd: repositoryRoot },
+  //       );
+  //       return `Git commit created successfully.\n${stdout.trim() || stderr.trim()}`;
+  //     } catch (error) {
+  //       const detail =
+  //         typeof error === "object" &&
+  //           error !== null &&
+  //           "stderr" in error &&
+  //           typeof error.stderr === "string" &&
+  //           error.stderr.trim()
+  //           ? error.stderr.trim()
+  //           : error instanceof Error
+  //             ? error.message
+  //             : String(error);
+  //       const stagedNotice = changesStaged
+  //         ? " All changes were staged, but no commit was created."
+  //         : "";
+  //       return `Error: Git commit failed: ${detail}.${stagedNotice}`;
+  //     }
+  //   },
+  // },
 ];
