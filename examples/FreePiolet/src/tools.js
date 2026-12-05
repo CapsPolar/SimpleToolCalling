@@ -135,7 +135,7 @@ export const tools = [
       function: {
         name: "search_files",
         description:
-          "Searches recursively under the specified directory for files whose names contain the exact, case-sensitive pattern or whose text contents contain it. The pattern is treated as literal text. Use a path relative to the current working directory (for example, '.' or 'src'); absolute paths are not accepted. Returns paths relative to the current working directory, grouped by match type.",
+          "Searches recursively under the specified directory for files whose names or contents contain the given text. Use a path relative to the current working directory (for example, '.' or 'src'); absolute paths are not accepted. Returns relative paths grouped by match type.",
         parameters: {
           type: "object",
           properties: {
@@ -246,7 +246,7 @@ export const tools = [
       function: {
         name: "read_text_file",
         description:
-          "Reads the full contents of a UTF-8 text file up to 1 MiB. Use a path relative to the current working directory (for example, 'README.md' or 'src/main.js'); absolute paths are not accepted.",
+          "Reads the contents of a file. Use a path relative to the current working directory (for example, 'README.md' or 'src/main.js'); absolute paths are not accepted.",
         parameters: {
           type: "object",
           properties: {
@@ -302,7 +302,7 @@ export const tools = [
       function: {
         name: "write_text_file",
         description:
-          "Creates or overwrites a UTF-8 text file at the specified path. Provide the full text content. Use a path relative to the current working directory; absolute paths are not accepted. The parent directory must already exist.",
+          "Creates or overwrites a file with the provided content. Use a path relative to the current working directory; absolute paths are not accepted. The parent directory must already exist.",
         parameters: {
           type: "object",
           properties: {
@@ -377,7 +377,7 @@ export const tools = [
       function: {
         name: "edit_file",
         description:
-          "Replaces the first occurrence of exact text in an existing UTF-8 file. Provide the full text to find and its replacement. Use a path relative to the current working directory; absolute paths are not accepted.",
+          "Replaces the first occurrence of exact text in an existing file. Provide the text to find and its replacement. Use a path relative to the current working directory; absolute paths are not accepted.",
         parameters: {
           type: "object",
           properties: {
@@ -387,7 +387,7 @@ export const tools = [
             },
             oldText: {
               type: "string",
-              description: "Exact non-empty text to replace at its first occurrence.",
+              description: "Exact text to replace at its first occurrence.",
             },
             newText: {
               type: "string",
@@ -505,7 +505,7 @@ export const tools = [
       function: {
         name: "delete_file",
         description:
-          "Deletes a regular, non-symlink file at the specified path. Use a path relative to the current working directory; absolute paths are not accepted.",
+          "Deletes a file at the specified path. Use a path relative to the current working directory; absolute paths are not accepted.",
         parameters: {
           type: "object",
           properties: {
