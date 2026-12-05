@@ -11,13 +11,69 @@ import {
   unlink,
   writeFile,
 } from "node:fs/promises";
-import { basename, dirname, resolve } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import { promisify } from "node:util";
 
 const maxTextFileSize = 1024 * 1024;
 const coAuthorTrailer =
   "Co-authored-by: FreePiolet <freepiolet@users.noreply.github.com>";
 const execGit = promisify(execFile);
+
+function assertWithinWorkingDirectory(workingDirectory, path, toolName) {
+  const relativePath = relative(workingDirectory, path);
+  if (
+    relativePath === ".." ||
+    relativePath.startsWith(`..${sep}`) ||
+    isAbsolute(relativePath)
+  ) {
+    throw new Error(pathScopeError(toolName));
+  }
+}
+
+function pathScopeError(toolName) {
+  return `${toolName} accepts only paths relative to the current working directory that stay inside it. Use "." for its root or a path such as "src/file.js" for items inside the repo; absolute paths and paths such as "../other" are not allowed.`;
+}
+
+function resolveWorkingDirectoryPath(workingDirectory, path, toolName) {
+  if (isAbsolute(path)) {
+    throw new Error(pathScopeError(toolName));
+  }
+  const resolvedPath = resolve(workingDirectory, path);
+  assertWithinWorkingDirectory(workingDirectory, resolvedPath, toolName);
+  return resolvedPath;
+}
+
+async function findExistingPathWithinWorkingDirectory(
+  workingDirectory,
+  path,
+  toolName,
+) {
+  let candidatePath = path;
+  while (true) {
+    try {
+      const actualPath = await realpath(candidatePath);
+      assertWithinWorkingDirectory(workingDirectory, actualPath, toolName);
+      return;
+    } catch (error) {
+      if (error.code !== "ENOENT" && error.code !== "ENOTDIR") {
+        throw error;
+      }
+
+      const parentPath = dirname(candidatePath);
+      if (parentPath === candidatePath) {
+        throw error;
+      }
+      candidatePath = parentPath;
+    }
+  }
+}
 
 export const tools = [
   {
@@ -26,13 +82,13 @@ export const tools = [
       function: {
         name: "list_files",
         description:
-          "Lists only the immediate file and folder names in the specified directory. Call repeatedly to explore nested folders. Relative paths start from the current working directory; absolute paths are also accepted.",
+          "Lists only the immediate file and folder names in the specified directory. Call repeatedly to explore nested folders. Use paths relative to the current working directory (for example, '.' or 'src'); absolute paths are not accepted.",
         parameters: {
           type: "object",
           properties: {
             path: {
               type: "string",
-              description: "Directory path, relative to the current working directory or absolute.",
+              description: "Directory path relative to the current working directory, such as '.' or 'src'.",
             },
           },
           required: ["path"],
@@ -44,7 +100,18 @@ export const tools = [
         throw new Error("list_files requires a non-empty path.");
       }
 
-      const directoryPath = await realpath(resolve(process.cwd(), path));
+      const workingDirectory = await realpath(process.cwd());
+      const requestedPath = resolveWorkingDirectoryPath(
+        workingDirectory,
+        path,
+        "list_files",
+      );
+      const directoryPath = await realpath(requestedPath);
+      assertWithinWorkingDirectory(
+        workingDirectory,
+        directoryPath,
+        "list_files",
+      );
       const directoryStats = await stat(directoryPath);
       if (!directoryStats.isDirectory()) {
         throw new Error("list_files requires a directory path.");
@@ -68,13 +135,13 @@ export const tools = [
       function: {
         name: "search_files",
         description:
-          "Searches recursively under the specified directory for files whose names contain the exact, case-sensitive pattern or whose text contents contain it. The pattern is treated as literal text. Returns absolute paths grouped by match type.",
+          "Searches recursively under the specified directory for files whose names contain the exact, case-sensitive pattern or whose text contents contain it. The pattern is treated as literal text. Use a path relative to the current working directory (for example, '.' or 'src'); absolute paths are not accepted. Returns paths relative to the current working directory, grouped by match type.",
         parameters: {
           type: "object",
           properties: {
             path: {
               type: "string",
-              description: "Directory to search, relative to the current working directory or absolute.",
+              description: "Directory to search, relative to the current working directory, such as '.' or 'src'.",
             },
             pattern: {
               type: "string",
@@ -93,7 +160,18 @@ export const tools = [
         throw new Error("search_files requires a non-empty pattern.");
       }
 
-      const searchDirectory = await realpath(resolve(process.cwd(), path));
+      const workingDirectory = await realpath(process.cwd());
+      const requestedPath = resolveWorkingDirectoryPath(
+        workingDirectory,
+        path,
+        "search_files",
+      );
+      const searchDirectory = await realpath(requestedPath);
+      assertWithinWorkingDirectory(
+        workingDirectory,
+        searchDirectory,
+        "search_files",
+      );
       const searchDirectoryStats = await stat(searchDirectory);
       if (!searchDirectoryStats.isDirectory()) {
         throw new Error("search_files requires a directory path.");
@@ -113,7 +191,7 @@ export const tools = [
             directories.push(entryPath);
           } else if (entry.isFile()) {
             if (entry.name.includes(pattern)) {
-              nameMatches.push(entryPath);
+              nameMatches.push(relative(workingDirectory, entryPath));
             }
 
             let overlap = Buffer.alloc(0);
@@ -142,7 +220,7 @@ export const tools = [
             }
 
             if (foundPattern) {
-              contentMatches.push(entryPath);
+              contentMatches.push(relative(workingDirectory, entryPath));
             }
           }
         }
@@ -168,13 +246,13 @@ export const tools = [
       function: {
         name: "read_text_file",
         description:
-          "Reads the full contents of a UTF-8 text file up to 1 MiB. Relative paths start from the current working directory; absolute paths are also accepted.",
+          "Reads the full contents of a UTF-8 text file up to 1 MiB. Use a path relative to the current working directory (for example, 'README.md' or 'src/main.js'); absolute paths are not accepted.",
         parameters: {
           type: "object",
           properties: {
             filePath: {
               type: "string",
-              description: "Path to a text file, relative to the current working directory or absolute.",
+              description: "Path relative to the current working directory, such as 'README.md' or 'src/main.js'.",
             },
           },
           required: ["filePath"],
@@ -186,7 +264,18 @@ export const tools = [
         throw new Error("read_text_file requires a non-empty filePath.");
       }
 
-      const actualPath = await realpath(resolve(process.cwd(), filePath));
+      const workingDirectory = await realpath(process.cwd());
+      const requestedPath = resolveWorkingDirectoryPath(
+        workingDirectory,
+        filePath,
+        "read_text_file",
+      );
+      const actualPath = await realpath(requestedPath);
+      assertWithinWorkingDirectory(
+        workingDirectory,
+        actualPath,
+        "read_text_file",
+      );
 
       const fileStats = await stat(actualPath);
       if (!fileStats.isFile()) {
@@ -213,13 +302,13 @@ export const tools = [
       function: {
         name: "write_text_file",
         description:
-          "Creates or overwrites a UTF-8 text file at the specified path. Provide the full text content. Relative paths start from the current working directory; absolute paths are also accepted. The parent directory must already exist.",
+          "Creates or overwrites a UTF-8 text file at the specified path. Provide the full text content. Use a path relative to the current working directory; absolute paths are not accepted. The parent directory must already exist.",
         parameters: {
           type: "object",
           properties: {
             filePath: {
               type: "string",
-              description: "Path to a text file, relative to the current working directory or absolute.",
+              description: "Path relative to the current working directory, such as 'src/new-file.js'.",
             },
             content: {
               type: "string",
@@ -237,7 +326,12 @@ export const tools = [
       if (typeof content !== "string") {
         throw new Error("write_text_file requires content as a string.");
       }
-      const resolvedPath = resolve(process.cwd(), filePath);
+      const workingDirectory = await realpath(process.cwd());
+      const resolvedPath = resolveWorkingDirectoryPath(
+        workingDirectory,
+        filePath,
+        "write_text_file",
+      );
 
       let actualParentPath;
       try {
@@ -249,7 +343,17 @@ export const tools = [
         throw error;
       }
 
+      assertWithinWorkingDirectory(
+        workingDirectory,
+        actualParentPath,
+        "write_text_file",
+      );
       const actualPath = resolve(actualParentPath, basename(resolvedPath));
+      assertWithinWorkingDirectory(
+        workingDirectory,
+        actualPath,
+        "write_text_file",
+      );
       try {
         const fileStats = await lstat(actualPath);
         if (!fileStats.isFile()) {
@@ -273,13 +377,13 @@ export const tools = [
       function: {
         name: "create_directory",
         description:
-          "Creates a directory at the specified path, including missing parent directories. Relative paths start from the current working directory; absolute paths are also accepted.",
+          "Creates a directory at the specified path, including missing parent directories. Use a path relative to the current working directory; absolute paths are not accepted.",
         parameters: {
           type: "object",
           properties: {
             path: {
               type: "string",
-              description: "Directory path, relative to the current working directory or absolute.",
+              description: "Directory path relative to the current working directory, such as 'src/new-folder'.",
             },
           },
           required: ["path"],
@@ -291,8 +395,24 @@ export const tools = [
         throw new Error("create_directory requires a non-empty path.");
       }
 
-      const directoryPath = resolve(process.cwd(), path);
+      const workingDirectory = await realpath(process.cwd());
+      const directoryPath = resolveWorkingDirectoryPath(
+        workingDirectory,
+        path,
+        "create_directory",
+      );
+      await findExistingPathWithinWorkingDirectory(
+        workingDirectory,
+        directoryPath,
+        "create_directory",
+      );
       await mkdir(directoryPath, { recursive: true });
+      const actualPath = await realpath(directoryPath);
+      assertWithinWorkingDirectory(
+        workingDirectory,
+        actualPath,
+        "create_directory",
+      );
       return `Successfully created directory "${path}".`;
     },
   },
@@ -302,13 +422,13 @@ export const tools = [
       function: {
         name: "delete_file",
         description:
-          "Deletes a regular, non-symlink file at the specified path. Relative paths start from the current working directory; absolute paths are also accepted.",
+          "Deletes a regular, non-symlink file at the specified path. Use a path relative to the current working directory; absolute paths are not accepted.",
         parameters: {
           type: "object",
           properties: {
             filePath: {
               type: "string",
-              description: "Path to the file to delete, relative to the current working directory or absolute.",
+              description: "Path to the file relative to the current working directory.",
             },
           },
           required: ["filePath"],
@@ -321,7 +441,30 @@ export const tools = [
         throw new Error("delete_file requires a non-empty filePath.");
       }
 
-      const filePathResolved = resolve(process.cwd(), filePath);
+      const workingDirectory = await realpath(process.cwd());
+      const requestedPath = resolveWorkingDirectoryPath(
+        workingDirectory,
+        filePath,
+        "delete_file",
+      );
+      let actualParentPath;
+      try {
+        actualParentPath = await realpath(dirname(requestedPath));
+      } catch (error) {
+        if (error.code === "ENOENT" || error.code === "ENOTDIR") {
+          throw new Error(`delete_file could not find "${filePath}".`);
+        }
+        throw error;
+      }
+      assertWithinWorkingDirectory(
+        workingDirectory,
+        actualParentPath,
+        "delete_file",
+      );
+      const filePathResolved = resolve(
+        actualParentPath,
+        basename(requestedPath),
+      );
       let fileStats;
       try {
         fileStats = await lstat(filePathResolved);
@@ -345,13 +488,14 @@ export const tools = [
       function: {
         name: "delete_folder",
         description:
-          "Deletes a directory and all of its contents. Relative paths start from the current working directory; absolute paths are also accepted.",
+          "Deletes a directory and all of its contents. Use a path relative to the current working directory; absolute paths are not accepted.",
         parameters: {
           type: "object",
           properties: {
             folderPath: {
               type: "string",
-              description: "Path to the folder to delete, relative to the current working directory or absolute.",
+              description:
+                "Path to the folder relative to the current working directory.",
             },
           },
           required: ["folderPath"],
@@ -364,7 +508,33 @@ export const tools = [
         throw new Error("delete_folder requires a non-empty folderPath.");
       }
 
-      const folderPathResolved = resolve(process.cwd(), folderPath);
+      const workingDirectory = await realpath(process.cwd());
+      const requestedPath = resolveWorkingDirectoryPath(
+        workingDirectory,
+        folderPath,
+        "delete_folder",
+      );
+      if (requestedPath === workingDirectory) {
+        throw new Error("delete_folder cannot delete the working directory.");
+      }
+      let actualParentPath;
+      try {
+        actualParentPath = await realpath(dirname(requestedPath));
+      } catch (error) {
+        if (error.code === "ENOENT" || error.code === "ENOTDIR") {
+          throw new Error(`delete_folder could not find "${folderPath}".`);
+        }
+        throw error;
+      }
+      assertWithinWorkingDirectory(
+        workingDirectory,
+        actualParentPath,
+        "delete_folder",
+      );
+      const folderPathResolved = resolve(
+        actualParentPath,
+        basename(requestedPath),
+      );
       let folderStats;
       try {
         folderStats = await lstat(folderPathResolved);
