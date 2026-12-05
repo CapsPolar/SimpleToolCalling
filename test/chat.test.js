@@ -61,6 +61,49 @@ test("CompatibilityChatWithTools parses comments in tagged tool arguments", () =
   );
 });
 
+test("CompatibilityChatWithTools preserves unknown JSON tool calls", () => {
+  const chat = createChat();
+
+  assert.deepEqual(
+    chat.getToolCalls({
+      content: '{"name":"execute_command","parameters":{"command":"npm start"}}',
+    }),
+    [
+      {
+        name: "execute_command",
+        arguments: { command: "npm start" },
+      },
+    ],
+  );
+});
+
+test("CompatibilityChatWithTools preserves unknown tagged tool calls", () => {
+  const chat = createChat();
+
+  assert.deepEqual(
+    chat.getToolCalls({
+      content: '[TOOL_CALLS]execute_command[ARGS]{"command":"npm start"}',
+    }),
+    [
+      {
+        name: "execute_command",
+        arguments: { command: "npm start" },
+      },
+    ],
+  );
+});
+
+test("CompatibilityChatWithTools returns unknown tool errors for the model", async () => {
+  const chat = createChat();
+  const result = await chat.executeToolCall({
+    name: "execute_command",
+    arguments: { command: "npm start" },
+  });
+
+  assert.match(result, /Tool error: Unknown tool "execute_command"/);
+  assert.match(result, /Use this error to correct the tool call/);
+});
+
 test("ChatWithTools returns tool execution errors for the model", async () => {
   const chat = new ChatWithTools(
     { async sendMessage() {} },

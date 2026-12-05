@@ -299,10 +299,6 @@ When calling a tool, include JSON with no comments like:
 {"name": "tool_name", "parameters": { ... }}`;
   }
 
-  escapeRegex(str) {
-    return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  }
-
   readBalancedObject(text, startIndex) {
     let depth = 0;
     let inString = false;
@@ -359,13 +355,16 @@ When calling a tool, include JSON with no comments like:
     let match;
 
     while ((match = pattern.exec(reply)) !== null) {
-      const name = match[1];
+      const name = match[1].trim();
       const argsStart = match.index + match[0].length - 1;
       const block = this.readBalancedObject(reply, argsStart);
       if (!block) continue;
 
       try {
         const args = parseJsonWithComments(block.json);
+        if (!args || typeof args !== "object" || Array.isArray(args)) {
+          continue;
+        }
         calls.push({ name, arguments: args });
         pattern.lastIndex = block.endIndex;
       } catch {
@@ -390,7 +389,8 @@ When calling a tool, include JSON with no comments like:
           !call ||
           typeof call !== "object" ||
           Array.isArray(call) ||
-          !this.toolMap.has(call.name)
+          typeof call.name !== "string" ||
+          !call.name.trim()
         ) {
           continue;
         }
@@ -399,7 +399,7 @@ When calling a tool, include JSON with no comments like:
         if (!args || typeof args !== "object" || Array.isArray(args)) {
           continue;
         }
-        calls.push({ name: call.name, arguments: args });
+        calls.push({ name: call.name.trim(), arguments: args });
         i = block.endIndex - 1;
       } catch {
         // Keep scanning if this block wasn't valid JSON.
@@ -410,15 +410,10 @@ When calling a tool, include JSON with no comments like:
   }
 
   parseCompatibilityToolCalls(reply) {
-    const names = [...this.toolMap.keys()]
-      .map((name) => this.escapeRegex(name))
-      .join("|");
-    if (!names) return [];
-
     const jsonCalls = this.parseJsonToolCalls(reply);
     const tagCalls = this.parseToolCallsWithPattern(
       reply,
-      new RegExp(`\\[TOOL_CALLS\\]\\s*(${names})\\s*\\[ARGS\\]\\s*\\{`, "g"),
+      /\[TOOL_CALLS\]\s*([^[\]]+?)\s*\[ARGS\]\s*\{/g,
     );
 
     return [...jsonCalls, ...tagCalls];
