@@ -4,7 +4,7 @@ const maxPageTextLength = 12_000;
 const pageStabilityDelayMs = 1_000;
 const pageStabilityIntervalMs = 2_000;
 const pageStabilityPollIntervalMs = 250;
-const pageStabilityTimeoutMs = 60_000;
+const pageStabilityTimeoutMs = 30_000;
 const interactiveControlSelector =
   'input:not([type="hidden"]), textarea, select, button, a[href], [role="button"], [role="link"], [role="searchbox"], [contenteditable="true"]';
 let browser;
