@@ -1,5 +1,86 @@
 import { tools } from "./tools.js";
 
+function removeJsonComments(text) {
+  let result = "";
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const next = text[i + 1];
+
+    if (inString) {
+      result += ch;
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') {
+      inString = true;
+      result += ch;
+    } else if (ch === "/" && next === "/") {
+      result += "  ";
+      i++;
+      while (
+        i + 1 < text.length &&
+        text[i + 1] !== "\n" &&
+        text[i + 1] !== "\r"
+      ) {
+        result += " ";
+        i++;
+      }
+    } else if (ch === "/" && next === "*") {
+      result += "  ";
+      i++;
+      while (i + 1 < text.length && !(text[i] === "*" && text[i + 1] === "/")) {
+        result += text[i] === "\n" || text[i] === "\r" ? text[i] : " ";
+        i++;
+      }
+      if (i + 1 < text.length) {
+        result += "  ";
+        i++;
+      }
+    } else {
+      result += ch;
+    }
+  }
+
+  return result;
+}
+
+function removeTrailingCommas(text) {
+  let result = "";
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+
+    if (inString) {
+      result += ch;
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') {
+      inString = true;
+      result += ch;
+    } else if (ch === ",") {
+      let nextIndex = i + 1;
+      while (nextIndex < text.length && /\s/.test(text[nextIndex])) {
+        nextIndex++;
+      }
+      if (text[nextIndex] !== "}" && text[nextIndex] !== "]") result += ch;
+    } else {
+      result += ch;
+    }
+  }
+
+  return result;
+}
+
+function parseJsonWithComments(text) {
+  return JSON.parse(removeTrailingCommas(removeJsonComments(text)));
+}
+
 export class ChatWithTools {
   constructor(api, availableTools = tools, compactor = null) {
     if (!api || typeof api.sendMessage !== "function") {
@@ -221,9 +302,24 @@ When calling a tool, include JSON with no comments like:
     let depth = 0;
     let inString = false;
     let escaped = false;
+    let inLineComment = false;
+    let inBlockComment = false;
 
     for (let i = startIndex; i < text.length; i++) {
       const ch = text[i];
+      const next = text[i + 1];
+
+      if (inLineComment) {
+        if (ch === "\n" || ch === "\r") inLineComment = false;
+        continue;
+      }
+      if (inBlockComment) {
+        if (ch === "*" && next === "/") {
+          inBlockComment = false;
+          i++;
+        }
+        continue;
+      }
 
       if (inString) {
         if (escaped) escaped = false;
@@ -232,7 +328,13 @@ When calling a tool, include JSON with no comments like:
         continue;
       }
 
-      if (ch === '"') {
+      if (ch === "/" && next === "/") {
+        inLineComment = true;
+        i++;
+      } else if (ch === "/" && next === "*") {
+        inBlockComment = true;
+        i++;
+      } else if (ch === '"') {
         inString = true;
       } else if (ch === "{") {
         depth++;
@@ -258,9 +360,42 @@ When calling a tool, include JSON with no comments like:
       if (!block) continue;
 
       try {
-        const args = JSON.parse(block.json);
+        const args = parseJsonWithComments(block.json);
         calls.push({ name, arguments: args });
         pattern.lastIndex = block.endIndex;
+      } catch {
+        // Keep scanning if this block wasn't valid JSON.
+      }
+    }
+
+    return calls;
+  }
+
+  parseJsonToolCalls(reply) {
+    const calls = [];
+
+    for (let i = 0; i < reply.length; i++) {
+      if (reply[i] !== "{") continue;
+      const block = this.readBalancedObject(reply, i);
+      if (!block) continue;
+
+      try {
+        const call = parseJsonWithComments(block.json);
+        if (
+          !call ||
+          typeof call !== "object" ||
+          Array.isArray(call) ||
+          !this.toolMap.has(call.name)
+        ) {
+          continue;
+        }
+
+        const args = call.arguments ?? call.parameters ?? {};
+        if (!args || typeof args !== "object" || Array.isArray(args)) {
+          continue;
+        }
+        calls.push({ name: call.name, arguments: args });
+        i = block.endIndex - 1;
       } catch {
         // Keep scanning if this block wasn't valid JSON.
       }
@@ -275,24 +410,13 @@ When calling a tool, include JSON with no comments like:
       .join("|");
     if (!names) return [];
 
-    const jsonCalls = this.parseToolCallsWithPattern(
-      reply,
-      new RegExp(
-        `\\{\\s*"name"\\s*:\\s*"(${names})"\\s*,\\s*"(?:arguments|parameters)"\\s*:\\s*\\{`,
-        "g",
-      ),
-    );
-    const noArgumentCalls = [
-      ...reply.matchAll(
-        new RegExp(`\\{\\s*"name"\\s*:\\s*"(${names})"\\s*\\}`, "g"),
-      ),
-    ].map(([, name]) => ({ name, arguments: {} }));
+    const jsonCalls = this.parseJsonToolCalls(reply);
     const tagCalls = this.parseToolCallsWithPattern(
       reply,
       new RegExp(`\\[TOOL_CALLS\\]\\s*(${names})\\s*\\[ARGS\\]\\s*\\{`, "g"),
     );
 
-    return [...jsonCalls, ...tagCalls, ...noArgumentCalls];
+    return [...jsonCalls, ...tagCalls];
   }
 
   getToolCalls(reply) {

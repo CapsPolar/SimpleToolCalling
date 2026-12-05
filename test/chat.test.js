@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { CompatibilityChatWithTools } from "../chat.js";
+
+function createChat() {
+  return new CompatibilityChatWithTools(
+    { async sendMessage() {} },
+    [
+      {
+        definition: {
+          function: { name: "lookup" },
+        },
+      },
+    ],
+  );
+}
+
+test("CompatibilityChatWithTools parses commented JSON tool calls", () => {
+  const chat = createChat();
+
+  assert.deepEqual(
+    chat.getToolCalls({
+      content: `Here is the tool call:
+{
+  // Search for the requested item
+  "name": "lookup",
+  "parameters": {
+    "query": "https://example.com/a//b", /* Keep this URL intact */
+    "limit": 5,
+  },
+}`,
+    }),
+    [
+      {
+        name: "lookup",
+        arguments: {
+          query: "https://example.com/a//b",
+          limit: 5,
+        },
+      },
+    ],
+  );
+});
+
+test("CompatibilityChatWithTools parses comments in tagged tool arguments", () => {
+  const chat = createChat();
+
+  assert.deepEqual(
+    chat.getToolCalls({
+      content: `[TOOL_CALLS]lookup[ARGS]{
+  /* Include a brace in the comment: } */
+  "query": "text /* not a comment */",
+}`,
+    }),
+    [
+      {
+        name: "lookup",
+        arguments: { query: "text /* not a comment */" },
+      },
+    ],
+  );
+});
