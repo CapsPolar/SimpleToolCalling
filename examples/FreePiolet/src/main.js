@@ -11,10 +11,9 @@ import { tools } from "./tools.js";
 class FreePioletChat extends CompatibilityChatWithTools {
   getSystemPrompt() {
     return `${super.getSystemPrompt()}
-- Never respond before you explored the codebase
-- Explore the repository by listing files and folders
-- Read relevant README.md files first in the codebase before proceeding, if any exist.
-- Inspect the relevant code making changes.`;
+- Never respond before you explored the codebase by listing files and folders
+- Read README.md files first in the codebase before proceeding, if any exist.
+- Inspect the relevant code before making changes.`;
   }
 }
 

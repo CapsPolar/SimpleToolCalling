@@ -4,7 +4,7 @@ const maxPageTextLength = 12_000;
 const pageStabilityDelayMs = 1_000;
 const pageStabilityIntervalMs = 2_000;
 const pageStabilityPollIntervalMs = 250;
-const pageStabilityTimeoutMs = 30_000;
+const pageStabilityTimeoutMs = 5_000;
 const interactiveControlSelector =
   'input:not([type="hidden"]), textarea, select, button, a[href], [role="button"], [role="link"], [role="searchbox"], [contenteditable="true"]';
 let browser;
@@ -29,9 +29,9 @@ const requireString = (value, name) => {
 const getPage = async () => {
   if (!browser?.isConnected()) {
     browser = await chromium.launch({ headless: false });
-    page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
   } else if (!page || page.isClosed()) {
-    page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
   }
   return page;
 };
