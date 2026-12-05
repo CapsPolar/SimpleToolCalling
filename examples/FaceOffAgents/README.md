@@ -7,7 +7,7 @@ FaceOffAgents runs two agents against the configured chat API:
 
 Enter one initial task when prompted. After that, the agents talk to each other continuously: the executor completes its tool-use cycle, and only its final response (the response with no further tool calls) is sent to the verifier as a user message. Tool-call and tool-result messages stay in the executor's own conversation. Each verifier response is sent back to the executor as a user message. There are no further user prompts; press Ctrl+C to stop the conversation.
 
-The verifier has its own system prompt and ongoing conversation, and has no tools. The agents communicate in ordinary language: there is no special agreement marker, structured review response, or per-tool approval check. The executor is prompted to interpret the verifier's response and proceed only when it understands that the verifier agrees with the plan. Both agents use the same configured model and endpoint by default; change the API setup in `src/main.js` if you want to configure them differently.
+The verifier has its own system prompt and ongoing conversation, and has no tools. Both agents have their own `ChunkCompactor` to summarize their respective histories when the model context limit is reached. The agents communicate in ordinary language: there is no special agreement marker, structured review response, or per-tool approval check. The executor is prompted to interpret the verifier's response and proceed only when it understands that the verifier agrees with the plan. Both agents use the same configured model and endpoint by default; change the API setup in `src/main.js` if you want to configure them differently.
 
 ## Run
 
