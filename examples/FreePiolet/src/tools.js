@@ -24,23 +24,6 @@ export const tools = [
     definition: {
       type: "function",
       function: {
-        name: "load_coding_skill",
-        description:
-          "Required before responding to or acting on any coding-related request, Returns the coding workflow to follow. load this skill before you talk if task is coding related",
-        parameters: {
-          type: "object",
-          properties: {},
-        },
-      },
-    },
-    executor: () =>
-      `Coding skill:
-- Inspect the relevant codebase/repo and existing project conventions before drawing conclusions or making changes.`,
-  },
-  {
-    definition: {
-      type: "function",
-      function: {
         name: "list_files",
         description:
           "Lists only the immediate file and folder names in the specified directory. Call repeatedly to explore nested folders. Relative paths start from the current working directory; absolute paths are also accepted.",
