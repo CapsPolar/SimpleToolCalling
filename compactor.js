@@ -13,9 +13,24 @@ const summaryInstructions =
 
 export class BaseCompactor {
   shouldCompact(error) {
-    const message = error instanceof Error ? error.message : String(error);
-    return /(?:token|context(?: length| window)?|prompt).{0,80}(?:exceed|limit|maximum|max|too long|too many)|(?:exceed|limit|maximum|max|too long|too many).{0,80}(?:token|context(?: length| window)?|prompt)/i.test(
-      message,
+    const details =
+      typeof error === "object" && error !== null
+        ? [error.message, error.code, error.type, error.details]
+        : [];
+    const message =
+      error instanceof Error
+        ? error.message
+        : typeof error === "string"
+          ? error
+          : String(error);
+    const searchableText = [message, ...details]
+      .map((value) =>
+        typeof value === "string" ? value : JSON.stringify(value) ?? "",
+      )
+      .join(" ");
+
+    return /(?:context(?:[\s_-]*(?:length|window|size|limit))?|prompt(?:[\s_-]*(?:length|size|tokens?))?).{0,100}(?:exceed\w*|limit\w*|maximum|max|too\s+(?:long|large|many)|full|overflow)|(?:exceed\w*|limit\w*|maximum|max|too\s+(?:long|large|many)|full|overflow).{0,100}(?:context(?:[\s_-]*(?:length|window|size|limit))?|prompt(?:[\s_-]*(?:length|size|tokens?))?)/i.test(
+      searchableText,
     );
   }
 }

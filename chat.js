@@ -68,14 +68,28 @@ export class ChatWithTools {
           requestMessages,
           this.api,
         );
+        const originalSystemMessages = requestMessages.filter(
+          (message) => message.role === "system",
+        );
+        const compactedSystemMessages = Array.isArray(compactedMessages)
+          ? compactedMessages.filter((message) => message?.role === "system")
+          : [];
         if (
           !Array.isArray(compactedMessages) ||
+          compactedMessages.some(
+            (message) =>
+              !message ||
+              typeof message !== "object" ||
+              typeof message.role !== "string",
+          ) ||
           compactedMessages === requestMessages ||
+          JSON.stringify(compactedSystemMessages) !==
+            JSON.stringify(originalSystemMessages) ||
           JSON.stringify(compactedMessages).length >=
-          JSON.stringify(requestMessages).length
+            JSON.stringify(requestMessages).length
         ) {
           console.error(
-            "[compaction] No smaller history was produced; returning the original context-limit error.",
+            "[compaction] Compaction did not produce a smaller valid history preserving system messages; returning the original context-limit error.",
           );
           throw error;
         }
