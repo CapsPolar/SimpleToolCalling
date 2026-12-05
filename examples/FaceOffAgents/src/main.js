@@ -6,7 +6,7 @@ import {
   CompatibilityChatWithTools,
 } from "../../../chat.js";
 import { MarkdownChatCLI } from "../../../cli.js";
-import { ChunkCompactor } from "../../../compactor.js";
+import { NoAICompactor } from "../../../compactor.js";
 import { tools } from "../../WebSearcher/src/tools.js";
 const executorPrompt = ``;
 
@@ -23,7 +23,7 @@ ${executorPrompt}`;
 class FaceOffAgentsCLI extends MarkdownChatCLI {
   constructor(chat, api) {
     super(chat);
-    this.verifierChat = new ChatWithTools(api, [], new ChunkCompactor());
+    this.verifierChat = new ChatWithTools(api, [], new NoAICompactor());
   }
 
   async askExecutor(messages) {
@@ -123,7 +123,7 @@ class FaceOffAgentsCLI extends MarkdownChatCLI {
 }
 
 const api = new LlamaAPI();
-const chat = new ExecutorChat(api, tools, new ChunkCompactor());
+const chat = new ExecutorChat(api, tools, new NoAICompactor());
 const cli = new FaceOffAgentsCLI(chat, api);
 
 cli.run().catch((error) => {

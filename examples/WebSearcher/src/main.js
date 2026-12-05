@@ -1,7 +1,7 @@
 import { LlamaAPI } from "../../../api.js";
 import { CompatibilityChatWithTools } from "../../../chat.js";
 import { MarkdownChatCLI } from "../../../cli.js";
-import { ChunkCompactor } from "../../../compactor.js";
+import { NoAICompactor } from "../../../compactor.js";
 import { tools } from "./tools.js";
 
 class WebSearcherChat extends CompatibilityChatWithTools {
@@ -13,7 +13,7 @@ You are a web browser controller. When you're given a task, never stop or ask fo
 }
 
 const api = new LlamaAPI();
-const chat = new WebSearcherChat(api, tools, new ChunkCompactor());
+const chat = new WebSearcherChat(api, tools, new NoAICompactor());
 const cli = new MarkdownChatCLI(chat);
 
 cli.run().catch((error) => {
