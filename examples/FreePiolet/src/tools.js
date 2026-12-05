@@ -375,6 +375,89 @@ export const tools = [
     definition: {
       type: "function",
       function: {
+        name: "edit_file",
+        description:
+          "Replaces the first occurrence of exact text in an existing UTF-8 file. Provide the full text to find and its replacement. Use a path relative to the current working directory; absolute paths are not accepted.",
+        parameters: {
+          type: "object",
+          properties: {
+            filePath: {
+              type: "string",
+              description: "Path relative to the current working directory, such as 'src/main.js'.",
+            },
+            oldText: {
+              type: "string",
+              description: "Exact non-empty text to replace at its first occurrence.",
+            },
+            newText: {
+              type: "string",
+              description: "Replacement text; may be empty.",
+            },
+          },
+          required: ["filePath", "oldText", "newText"],
+        },
+      },
+    },
+    executor: async ({ filePath, oldText, newText }) => {
+      if (typeof filePath !== "string" || !filePath.trim()) {
+        throw new Error("edit_file requires a non-empty filePath.");
+      }
+      if (typeof oldText !== "string" || !oldText) {
+        throw new Error("edit_file requires non-empty oldText.");
+      }
+      if (typeof newText !== "string") {
+        throw new Error("edit_file requires newText as a string.");
+      }
+
+      const workingDirectory = await realpath(process.cwd());
+      const resolvedPath = resolveWorkingDirectoryPath(
+        workingDirectory,
+        filePath,
+        "edit_file",
+      );
+      const actualPath = await realpath(resolvedPath);
+      assertWithinWorkingDirectory(
+        workingDirectory,
+        actualPath,
+        "edit_file",
+      );
+
+      const fileStats = await lstat(actualPath);
+      if (!fileStats.isFile()) {
+        throw new Error("edit_file requires a regular, non-symlink file.");
+      }
+      if (fileStats.size > maxTextFileSize) {
+        throw new Error("edit_file only supports files up to 1 MiB.");
+      }
+
+      const contents = await readFile(actualPath);
+      if (contents.includes(0)) {
+        throw new Error("edit_file only supports text files.");
+      }
+      let text;
+      try {
+        text = new TextDecoder("utf-8", { fatal: true }).decode(contents);
+      } catch {
+        throw new Error("edit_file requires a UTF-8 text file.");
+      }
+
+      const firstMatch = text.indexOf(oldText);
+      if (firstMatch === -1) {
+        throw new Error("edit_file could not find oldText in the file.");
+      }
+
+      const updatedText =
+        text.slice(0, firstMatch) +
+        newText +
+        text.slice(firstMatch + oldText.length);
+      await writeFile(actualPath, updatedText, "utf8");
+      return `Successfully edited "${filePath}".`;
+    },
+  },
+  {
+    definition: {
+      type: "function",
+      function: {
         name: "create_directory",
         description:
           "Creates a directory at the specified path, including missing parent directories. Use a path relative to the current working directory; absolute paths are not accepted.",
