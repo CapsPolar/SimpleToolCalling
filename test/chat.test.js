@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { CompatibilityChatWithTools } from "../chat.js";
+import { ChatWithTools, CompatibilityChatWithTools } from "../chat.js";
 
 function createChat() {
   return new CompatibilityChatWithTools(
@@ -59,4 +59,31 @@ test("CompatibilityChatWithTools parses comments in tagged tool arguments", () =
       },
     ],
   );
+});
+
+test("ChatWithTools returns tool execution errors for the model", async () => {
+  const chat = new ChatWithTools(
+    { async sendMessage() {} },
+    [
+      {
+        definition: { function: { name: "list_files" } },
+        async executor() {
+          throw new Error("Directory does not exist.");
+        },
+      },
+    ],
+  );
+  const turnMessages = [];
+
+  const result = await chat.executeToolCall({
+    name: "list_files",
+    arguments: { path: "WebSearcher" },
+  });
+  chat.appendToolResults(turnMessages, [
+    { name: "list_files", content: chat.formatToolResult(result) },
+  ]);
+
+  assert.match(result, /Tool error: Directory does not exist\./);
+  assert.match(result, /Use this error to correct the tool call/);
+  assert.match(turnMessages[0].content, /Directory does not exist\./);
 });

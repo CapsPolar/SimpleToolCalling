@@ -224,16 +224,21 @@ export class ChatWithTools {
   }
 
   async executeToolCall(call) {
-    const tool = this.toolMap.get(call.name);
-    if (!tool) {
-      throw new Error(`Unknown tool "${call.name}"`);
-    }
+    try {
+      const tool = this.toolMap.get(call.name);
+      if (!tool) {
+        throw new Error(`Unknown tool "${call.name}"`);
+      }
 
-    const fn = tool.executor ?? tool.execute ?? tool.handler ?? tool.run;
-    if (typeof fn !== "function") {
-      throw new Error(`Tool "${call.name}" has no executable function`);
+      const fn = tool.executor ?? tool.execute ?? tool.handler ?? tool.run;
+      if (typeof fn !== "function") {
+        throw new Error(`Tool "${call.name}" has no executable function`);
+      }
+      return await fn(call.arguments);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      return `Tool error: ${detail}\nUse this error to correct the tool call or explain why the requested action could not be completed.`;
     }
-    return await fn(call.arguments);
   }
 
   formatToolResult(result) {
