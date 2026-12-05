@@ -1,4 +1,4 @@
-import { LlamaAPI } from "../../../api.js";
+import { LlamaAPI, OllamaAPI } from "../../../api.js";
 import { CompatibilityChatWithTools } from "../../../chat.js";
 import { ChatCLI, MarkdownChatCLI } from "../../../cli.js";
 import {
@@ -18,7 +18,7 @@ class FreePioletChat extends CompatibilityChatWithTools {
   }
 }
 
-const api = new LlamaAPI();
+const api = new OllamaAPI();
 const chat = new FreePioletChat(
   api,
   tools,
