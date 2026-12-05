@@ -31,17 +31,10 @@ ollama run ministral-3:3b
 The examples under [examples/](./examples/) show how to compose the reusable modules into agents without importing the root `index.js` example:
 
 - [FreePiolet](./examples/FreePiolet/README.md) demonstrates coding agent with filesystem and Git tools.
-- [FaceOffAgents](./examples/FaceOffAgents/README.md) demonstrates an executor and a verifier that discuss the plan before execution.
 - [WebSearcher](./examples/WebSearcher/README.md) demonstrates web browsing agent automation with Playwright.
 
 ```sh
 npm --prefix examples/FreePiolet start
-```
-
-To run FaceOffAgents:
-
-```sh
-npm --prefix examples/FaceOffAgents start
 ```
 
 To run WebSearcher, install its dependencies and Chromium first; see its [setup instructions](./examples/WebSearcher/README.md#setup).
