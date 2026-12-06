@@ -1,5 +1,86 @@
 import { tools } from "./tools.js";
 
+function removeJsonComments(text) {
+  let result = "";
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    const next = text[i + 1];
+
+    if (inString) {
+      result += ch;
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') {
+      inString = true;
+      result += ch;
+    } else if (ch === "/" && next === "/") {
+      result += "  ";
+      i++;
+      while (
+        i + 1 < text.length &&
+        text[i + 1] !== "\n" &&
+        text[i + 1] !== "\r"
+      ) {
+        result += " ";
+        i++;
+      }
+    } else if (ch === "/" && next === "*") {
+      result += "  ";
+      i++;
+      while (i + 1 < text.length && !(text[i] === "*" && text[i + 1] === "/")) {
+        result += text[i] === "\n" || text[i] === "\r" ? text[i] : " ";
+        i++;
+      }
+      if (i + 1 < text.length) {
+        result += "  ";
+        i++;
+      }
+    } else {
+      result += ch;
+    }
+  }
+
+  return result;
+}
+
+function removeTrailingCommas(text) {
+  let result = "";
+  let inString = false;
+  let escaped = false;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+
+    if (inString) {
+      result += ch;
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') {
+      inString = true;
+      result += ch;
+    } else if (ch === ",") {
+      let nextIndex = i + 1;
+      while (nextIndex < text.length && /\s/.test(text[nextIndex])) {
+        nextIndex++;
+      }
+      if (text[nextIndex] !== "}" && text[nextIndex] !== "]") result += ch;
+    } else {
+      result += ch;
+    }
+  }
+
+  return result;
+}
+
+function parseJsonWithComments(text) {
+  return JSON.parse(removeTrailingCommas(removeJsonComments(text)));
+}
+
 export class ChatWithTools {
   constructor(api, availableTools = tools, compactor = null) {
     if (!api || typeof api.sendMessage !== "function") {
@@ -68,14 +149,28 @@ export class ChatWithTools {
           requestMessages,
           this.api,
         );
+        const originalSystemMessages = requestMessages.filter(
+          (message) => message.role === "system",
+        );
+        const compactedSystemMessages = Array.isArray(compactedMessages)
+          ? compactedMessages.filter((message) => message?.role === "system")
+          : [];
         if (
           !Array.isArray(compactedMessages) ||
+          compactedMessages.some(
+            (message) =>
+              !message ||
+              typeof message !== "object" ||
+              typeof message.role !== "string",
+          ) ||
           compactedMessages === requestMessages ||
+          JSON.stringify(compactedSystemMessages) !==
+            JSON.stringify(originalSystemMessages) ||
           JSON.stringify(compactedMessages).length >=
             JSON.stringify(requestMessages).length
         ) {
           console.error(
-            "[compaction] No smaller history was produced; returning the original context-limit error.",
+            "[compaction] Compaction did not produce a smaller valid history preserving system messages; returning the original context-limit error.",
           );
           throw error;
         }
@@ -120,59 +215,36 @@ export class ChatWithTools {
   }
 
   appendToolResults(turnMessages, results) {
-    const text = results
-      .map(({ name, content }) => `Tool result (${name}):\n${content}`)
-      .join("\n\n");
-    const images = results
-      .map(({ result }) => result)
-      .filter((result) => result?.type === "image");
     turnMessages.push({
       role: "user",
-      content: images.length
-        ? [
-            { type: "text", text },
-            ...images.map((image) => this.createImagePart(image)),
-          ]
-        : text,
+      content: results
+        .map(({ name, content }) => `Tool result (${name}):\n${content}`)
+        .join("\n\n"),
     });
   }
 
   async executeToolCall(call) {
-    const tool = this.toolMap.get(call.name);
-    if (!tool) {
-      throw new Error(`Unknown tool "${call.name}"`);
-    }
+    try {
+      const tool = this.toolMap.get(call.name);
+      if (!tool) {
+        throw new Error(`Unknown tool "${call.name}"`);
+      }
 
-    const fn = tool.executor ?? tool.execute ?? tool.handler ?? tool.run;
-    if (typeof fn !== "function") {
-      throw new Error(`Tool "${call.name}" has no executable function`);
+      const fn = tool.executor ?? tool.execute ?? tool.handler ?? tool.run;
+      if (typeof fn !== "function") {
+        throw new Error(`Tool "${call.name}" has no executable function`);
+      }
+      return await fn(call.arguments);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      return `Tool error: ${detail}\nUse this error to correct the tool call or explain why the requested action could not be completed.`;
     }
-    return await fn(call.arguments);
   }
 
   formatToolResult(result) {
-    if (result?.type === "image") {
-      return `Loaded image "${result.fileName}" (${result.mediaType}) into the model context.`;
-    }
     return typeof result === "string"
       ? result
       : (JSON.stringify(result, null, 2) ?? String(result));
-  }
-
-  createImagePart(image) {
-    if (
-      typeof image.mediaType !== "string" ||
-      typeof image.data !== "string" ||
-      !image.data
-    ) {
-      throw new Error("Image tool result is missing its media type or data.");
-    }
-    return {
-      type: "image_url",
-      image_url: {
-        url: `data:${image.mediaType};base64,${image.data}`,
-      },
-    };
   }
 }
 
@@ -191,42 +263,25 @@ export class ToolSupportingModelChatWithTools extends ChatWithTools {
       content: reply.content || null,
       ...(toolCalls.length > 0
         ? {
-            tool_calls: toolCalls.map((call) => ({
-              id: call.id,
-              type: "function",
-              function: {
-                name: call.name,
-                arguments: JSON.stringify(call.arguments),
-              },
-            })),
-          }
+          tool_calls: toolCalls.map((call) => ({
+            id: call.id,
+            type: "function",
+            function: {
+              name: call.name,
+              arguments: JSON.stringify(call.arguments),
+            },
+          })),
+        }
         : {}),
     };
   }
 
   appendToolResults(turnMessages, results) {
-    const images = [];
-    for (const { content, call, result } of results) {
+    for (const { content, call } of results) {
       turnMessages.push({
         role: "tool",
         tool_call_id: call.id,
         content,
-      });
-      if (result?.type === "image") {
-        images.push(result);
-      }
-    }
-
-    if (images.length > 0) {
-      turnMessages.push({
-        role: "user",
-        content: [
-          {
-            type: "text",
-            text: "The following image(s) were loaded into the model context.",
-          },
-          ...images.map((image) => this.createImagePart(image)),
-        ],
       });
     }
   }
@@ -240,22 +295,32 @@ export class CompatibilityChatWithTools extends ChatWithTools {
     return `You have access to the following tools:
 ${toolDescriptions}
 
-When calling a tool, include JSON like:
-{"name": "tool_name", "parameters": { ... }}
-For a tool with no parameters, use an empty parameters object: {"name": "tool_name", "parameters": {}}.`;
-  }
-
-  escapeRegex(str) {
-    return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+When calling a tool, include JSON with no comments like:
+{"name": "tool_name", "parameters": { ... }}`;
   }
 
   readBalancedObject(text, startIndex) {
     let depth = 0;
     let inString = false;
     let escaped = false;
+    let inLineComment = false;
+    let inBlockComment = false;
 
     for (let i = startIndex; i < text.length; i++) {
       const ch = text[i];
+      const next = text[i + 1];
+
+      if (inLineComment) {
+        if (ch === "\n" || ch === "\r") inLineComment = false;
+        continue;
+      }
+      if (inBlockComment) {
+        if (ch === "*" && next === "/") {
+          inBlockComment = false;
+          i++;
+        }
+        continue;
+      }
 
       if (inString) {
         if (escaped) escaped = false;
@@ -264,7 +329,13 @@ For a tool with no parameters, use an empty parameters object: {"name": "tool_na
         continue;
       }
 
-      if (ch === '"') {
+      if (ch === "/" && next === "/") {
+        inLineComment = true;
+        i++;
+      } else if (ch === "/" && next === "*") {
+        inBlockComment = true;
+        i++;
+      } else if (ch === '"') {
         inString = true;
       } else if (ch === "{") {
         depth++;
@@ -284,13 +355,16 @@ For a tool with no parameters, use an empty parameters object: {"name": "tool_na
     let match;
 
     while ((match = pattern.exec(reply)) !== null) {
-      const name = match[1];
+      const name = match[1].trim();
       const argsStart = match.index + match[0].length - 1;
       const block = this.readBalancedObject(reply, argsStart);
       if (!block) continue;
 
       try {
-        const args = JSON.parse(block.json);
+        const args = parseJsonWithComments(block.json);
+        if (!args || typeof args !== "object" || Array.isArray(args)) {
+          continue;
+        }
         calls.push({ name, arguments: args });
         pattern.lastIndex = block.endIndex;
       } catch {
@@ -301,30 +375,48 @@ For a tool with no parameters, use an empty parameters object: {"name": "tool_na
     return calls;
   }
 
-  parseCompatibilityToolCalls(reply) {
-    const names = [...this.toolMap.keys()]
-      .map((name) => this.escapeRegex(name))
-      .join("|");
-    if (!names) return [];
+  parseJsonToolCalls(reply) {
+    const calls = [];
 
-    const jsonCalls = this.parseToolCallsWithPattern(
-      reply,
-      new RegExp(
-        `\\{\\s*"name"\\s*:\\s*"(${names})"\\s*,\\s*"(?:arguments|parameters)"\\s*:\\s*\\{`,
-        "g",
-      ),
-    );
-    const noArgumentCalls = [
-      ...reply.matchAll(
-        new RegExp(`\\{\\s*"name"\\s*:\\s*"(${names})"\\s*\\}`, "g"),
-      ),
-    ].map(([, name]) => ({ name, arguments: {} }));
+    for (let i = 0; i < reply.length; i++) {
+      if (reply[i] !== "{") continue;
+      const block = this.readBalancedObject(reply, i);
+      if (!block) continue;
+
+      try {
+        const call = parseJsonWithComments(block.json);
+        if (
+          !call ||
+          typeof call !== "object" ||
+          Array.isArray(call) ||
+          typeof call.name !== "string" ||
+          !call.name.trim()
+        ) {
+          continue;
+        }
+
+        const args = call.arguments ?? call.parameters ?? {};
+        if (!args || typeof args !== "object" || Array.isArray(args)) {
+          continue;
+        }
+        calls.push({ name: call.name.trim(), arguments: args });
+        i = block.endIndex - 1;
+      } catch {
+        // Keep scanning if this block wasn't valid JSON.
+      }
+    }
+
+    return calls;
+  }
+
+  parseCompatibilityToolCalls(reply) {
+    const jsonCalls = this.parseJsonToolCalls(reply);
     const tagCalls = this.parseToolCallsWithPattern(
       reply,
-      new RegExp(`\\[TOOL_CALLS\\]\\s*(${names})\\s*\\[ARGS\\]\\s*\\{`, "g"),
+      /\[TOOL_CALLS\]\s*([^[\]]+?)\s*\[ARGS\]\s*\{/g,
     );
 
-    return [...jsonCalls, ...tagCalls, ...noArgumentCalls];
+    return [...jsonCalls, ...tagCalls];
   }
 
   getToolCalls(reply) {

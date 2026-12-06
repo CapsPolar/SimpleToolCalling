@@ -8,6 +8,15 @@ export class OpenAICompatibleAPI {
     return typeof value === "object" && value !== null;
   }
 
+  #createServerError(message, details, status) {
+    const error = new Error(message);
+    error.details = details;
+    if (status !== undefined) {
+      error.status = status;
+    }
+    return error;
+  }
+
   #appendToolCallDelta(toolCalls, deltas) {
     if (!Array.isArray(deltas)) {
       throw new Error("Chat server returned invalid tool calls.");
@@ -70,11 +79,14 @@ export class OpenAICompatibleAPI {
     if (!this.#isRecord(data)) {
       throw new Error("Chat server returned an invalid streaming event.");
     }
-    if (this.#isRecord(data.error)) {
-      const message = data.error.message;
-      throw new Error(
-        typeof message === "string" ? message : "Chat server returned an error.",
-      );
+    if (data.error !== undefined && data.error !== null) {
+      const message =
+        this.#isRecord(data.error) && typeof data.error.message === "string"
+          ? data.error.message
+          : typeof data.error === "string"
+            ? data.error
+            : "Chat server returned an error.";
+      throw this.#createServerError(message, data.error);
     }
     if (!Array.isArray(data.choices)) {
       throw new Error("Chat server event did not contain chat choices.");
@@ -143,8 +155,18 @@ export class OpenAICompatibleAPI {
     });
 
     if (!response.ok) {
-      const body = await response.text();
-      throw new Error(`Chat server returned ${response.status}: ${body}`);
+      const responseBody = await response.text();
+      let details = responseBody;
+      try {
+        details = JSON.parse(responseBody);
+      } catch {
+        // Keep the original response text when the server does not return JSON.
+      }
+      throw this.#createServerError(
+        `Chat server returned ${response.status}: ${responseBody}`,
+        details,
+        response.status,
+      );
     }
     if (!response.body) {
       throw new Error("Chat server did not provide a response stream.");
