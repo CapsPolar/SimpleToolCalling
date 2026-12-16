@@ -18,7 +18,7 @@ class FreePioletChat extends CompatibilityChatWithTools {
   }
 }
 
-const api = new OllamaAPI();
+const api = new LlamaAPI();
 const chat = new FreePioletChat(
   api,
   tools,
