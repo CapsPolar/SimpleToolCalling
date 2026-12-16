@@ -436,26 +436,6 @@ const getVisibleControls = async (activePage) => {
       indexes.map((index) => {
         const element = nodes[index];
         const type = element.getAttribute("type")?.toLowerCase();
-        const role =
-          element.getAttribute("role") ||
-          (element.tagName === "INPUT"
-            ? {
-                checkbox: "checkbox",
-                radio: "radio",
-                range: "slider",
-                number: "spinbutton",
-                search: "searchbox",
-                button: "button",
-                submit: "button",
-                reset: "button",
-              }[type] || "textbox"
-            : {
-                BUTTON: "button",
-                A: "link",
-                TEXTAREA: "textbox",
-                SELECT: "combobox",
-              }[element.tagName] ||
-              (element.isContentEditable ? "textbox" : element.tagName.toLowerCase()));
         const label =
           Array.from(element.labels || [])
             .map((item) => item.innerText.trim())
@@ -486,7 +466,7 @@ const getVisibleControls = async (activePage) => {
                 "radio",
                 "file",
               ].includes(type)),
-          text: `${role}: ${label.replace(/\s+/g, " ").slice(0, 200)}`,
+          text: label.replace(/\s+/g, " ").slice(0, 200),
         };
       }),
     visibleIndexes,
@@ -496,12 +476,19 @@ const getVisibleControls = async (activePage) => {
 
 const describeControls = async (activePage) => {
   const controls = await getVisibleControls(activePage);
-  return JSON.stringify(controls.map(({ text }) => text));
+  const clickables = controls
+    .filter(({ fillable }) => !fillable)
+    .map(({ text }) => text);
+  const fillables = controls
+    .filter(({ fillable }) => fillable)
+    .map(({ text }) => text);
+  return `Clickables: ${JSON.stringify(clickables)}\nFillables: ${JSON.stringify(fillables)}`;
 };
 
 const findControl = async (activePage, controlText, action) => {
-  const matchingControls = (await getVisibleControls(activePage)).filter(({ text, fillable }) =>
-    text === controlText && (action === "fill" ? fillable : !fillable),
+  const matchingControls = (await getVisibleControls(activePage)).filter(
+    ({ text, fillable }) =>
+      text === controlText && (action === "fill" ? fillable : !fillable),
   );
   if (matchingControls.length === 0) {
     throw new Error(
@@ -514,7 +501,9 @@ const findControl = async (activePage, controlText, action) => {
     );
   }
 
-  const locator = activePage.locator(interactiveControlSelector).nth(matchingControls[0].index);
+  const locator = activePage
+    .locator(interactiveControlSelector)
+    .nth(matchingControls[0].index);
   return locator;
 };
 
@@ -810,11 +799,11 @@ export const tools = [
   ),
   makeTool(
     "click_control",
-    "Click a currently visible clickable control using its exact text from the array returned by open_url or the latest browser action. Returns updated page text and the current array of controls.",
+    "Click a currently visible clickable control using its exact text from the Clickables array returned by open_url or the latest browser action. Returns updated page text and both control arrays.",
     {
       control: {
         type: "string",
-        description: "Exact clickable control text from the latest browser result.",
+        description: "Exact plain text from the latest Clickables array.",
       },
     },
     ["control"],
@@ -822,11 +811,11 @@ export const tools = [
   ),
   makeTool(
     "fill_control",
-    "Fill a currently visible text field using its exact text from the array returned by open_url or the latest browser action, then press Enter. Returns updated page text and the current array of controls.",
+    "Fill a currently visible text field using its exact text from the Fillables array returned by open_url or the latest browser action, then press Enter. Returns updated page text and both control arrays.",
     {
       control: {
         type: "string",
-        description: "Exact fillable control text from the latest browser result.",
+        description: "Exact plain text from the latest Fillables array.",
       },
       value: {
         type: "string",
@@ -838,7 +827,7 @@ export const tools = [
   ),
   makeTool(
     "scroll_page",
-    "Scroll the focused or most relevant visible scrollable container (such as a modal or popup) by about 85% of its visible height, then return page text changes and the current array of controls. Falls back to the page when no inner container can scroll. Direction defaults to down; use up to revisit the previous area.",
+    "Scroll the focused or most relevant visible scrollable container (such as a modal or popup) by about 85% of its visible height, then return page text changes and the Clickables and Fillables arrays. Falls back to the page when no inner container can scroll. Direction defaults to down; use up to revisit the previous area.",
     {
       direction: {
         type: "string",
