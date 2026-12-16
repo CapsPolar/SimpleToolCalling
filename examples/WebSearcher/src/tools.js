@@ -5,8 +5,11 @@ const pageStabilityDelayMs = 1_000;
 const pageStabilityIntervalMs = 2_000;
 const pageStabilityPollIntervalMs = 250;
 const pageStabilityTimeoutMs = 5_000;
-const interactiveControlSelector =
-  'input:not([type="hidden"]), textarea, select, button, a[href], [role="button"], [role="link"], [role="searchbox"], [contenteditable="true"]';
+const clickableControlSelector =
+  'button, a[href], select, input[type="button"], input[type="submit"], input[type="reset"], input[type="checkbox"], input[type="radio"], [role="button"], [role="link"]';
+const fillableControlSelector =
+  'input:not([type="hidden"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]), textarea, [role="searchbox"], [contenteditable="true"]';
+const interactiveControlSelector = `${clickableControlSelector}, ${fillableControlSelector}`;
 let browser;
 let page;
 let previousPageText;
@@ -469,6 +472,20 @@ const getVisibleControls = async (activePage) => {
           "(unlabeled)";
         return {
           index,
+          fillable:
+            element instanceof HTMLTextAreaElement ||
+            element.isContentEditable ||
+            element.getAttribute("role") === "searchbox" ||
+            (element instanceof HTMLInputElement &&
+              ![
+                "hidden",
+                "button",
+                "submit",
+                "reset",
+                "checkbox",
+                "radio",
+                "file",
+              ].includes(type)),
           text: `${role}: ${label.replace(/\s+/g, " ").slice(0, 200)}`,
         };
       }),
@@ -482,19 +499,13 @@ const describeControls = async (activePage) => {
   return JSON.stringify(controls.map(({ text }) => text));
 };
 
-const useControl = async ({ control, action, value, key }) => {
-  const controlText = requireString(control, "use_control");
-  if (!["click", "fill", "press"].includes(action)) {
-    throw new Error('use_control action must be "click", "fill", or "press".');
-  }
-
-  const activePage = requireOpenPage();
-  const matchingControls = (await getVisibleControls(activePage)).filter(
-    ({ text }) => text === controlText,
+const findControl = async (activePage, controlText, action) => {
+  const matchingControls = (await getVisibleControls(activePage)).filter(({ text, fillable }) =>
+    text === controlText && (action === "fill" ? fillable : !fillable),
   );
   if (matchingControls.length === 0) {
     throw new Error(
-      `No current interactive control matches "${controlText}". Use the latest browser result for the exact control text.`,
+      `No current ${action === "fill" ? "fillable" : "clickable"} control matches "${controlText}". Use the latest browser result for the exact control text.`,
     );
   }
   if (matchingControls.length > 1) {
@@ -503,21 +514,28 @@ const useControl = async ({ control, action, value, key }) => {
     );
   }
 
-  const locator = activePage
-    .locator(interactiveControlSelector)
-    .nth(matchingControls[0].index);
+  const locator = activePage.locator(interactiveControlSelector).nth(matchingControls[0].index);
+  return locator;
+};
 
-  if (action === "click") {
-    await locator.click({ timeout: 10_000 });
-  } else if (action === "fill") {
-    if (typeof value !== "string") {
-      throw new Error('use_control action "fill" requires a string value.');
-    }
-    await locator.fill(value, { timeout: 10_000 });
-  } else {
-    const keyToPress = requireString(key, "use_control press");
-    await locator.press(keyToPress, { timeout: 10_000 });
+const clickControl = async ({ control }) => {
+  const controlText = requireString(control, "click_control");
+  const activePage = requireOpenPage();
+  const locator = await findControl(activePage, controlText, "click");
+  await locator.click({ timeout: 10_000 });
+
+  await waitForVisualStability(activePage);
+  return await describePage(activePage);
+};
+
+const fillControl = async ({ control, value }) => {
+  const controlText = requireString(control, "fill_control");
+  if (typeof value !== "string") {
+    throw new Error("fill_control requires a string value.");
   }
+  const activePage = requireOpenPage();
+  const locator = await findControl(activePage, controlText, "fill");
+  await locator.fill(value, { timeout: 10_000 });
 
   await waitForVisualStability(activePage);
   return await describePage(activePage);
@@ -790,28 +808,32 @@ export const tools = [
     openUrl,
   ),
   makeTool(
-    "use_control",
-    "Act on a currently visible control by using its exact text from the array returned by open_url or the latest browser action: click it, fill a text field, or press a keyboard key such as Enter. Returns updated page text and the current array of controls.",
+    "click_control",
+    "Click a currently visible clickable control using its exact text from the array returned by open_url or the latest browser action. Returns updated page text and the current array of controls.",
     {
       control: {
         type: "string",
-        description: "Exact control text from the latest browser result, such as \"button: Search\".",
+        description: "Exact clickable control text from the latest browser result.",
       },
-      action: {
+    },
+    ["control"],
+    clickControl,
+  ),
+  makeTool(
+    "fill_control",
+    "Fill a currently visible text field using its exact text from the array returned by open_url or the latest browser action. Returns updated page text and the current array of controls.",
+    {
+      control: {
         type: "string",
-        enum: ["click", "fill", "press"],
+        description: "Exact fillable control text from the latest browser result.",
       },
       value: {
         type: "string",
-        description: "Text to enter when action is fill.",
-      },
-      key: {
-        type: "string",
-        description: "Keyboard key to press when action is press, such as Enter.",
+        description: "Text to enter in the field.",
       },
     },
-    ["control", "action"],
-    useControl,
+    ["control", "value"],
+    fillControl,
   ),
   makeTool(
     "scroll_page",
