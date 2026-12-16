@@ -160,7 +160,7 @@ const getViewportVisibleIndexes = (elements) => {
 };
 
 const describePage = async (activePage) => {
-  const [title, url, viewport, text] = await Promise.all([
+  const [title, url, viewport, pageText] = await Promise.all([
     activePage.title(),
     Promise.resolve(activePage.url()),
     activePage.evaluate(() => ({
@@ -268,6 +268,8 @@ const describePage = async (activePage) => {
       return visibleWords.join(" ");
     }),
   ]);
+  const controls = await describeControls(activePage);
+  const text = addControlReferences(pageText, controls);
   const clipped = text.length > maxPageTextLength;
   const displayedText = clipped
     ? `${text.slice(0, maxPageTextLength)}\n\n[Visible page text truncated.]`
@@ -278,7 +280,6 @@ const describePage = async (activePage) => {
     : getTextDelta(previousPageText, displayedText);
   previousPageUrl = url;
   previousPageText = displayedText;
-  const controlDescription = await describeControls(activePage);
 
   let textDescription;
   if (isInitialSnapshot) {
@@ -302,9 +303,54 @@ const describePage = async (activePage) => {
     `Viewport: ${viewport.width}x${viewport.height}; scroll position: ${viewport.scrollX}, ${viewport.scrollY}`,
     "",
     textDescription,
-    "",
-    `Interactive controls: ${controlDescription || "(none)"}`,
   ].join("\n");
+};
+
+const addControlReferences = (text, controls) => {
+  let cursor = 0;
+  const annotations = [];
+  const unplacedControls = [];
+  for (const { index, text: label, reference } of controls) {
+    const labelIndex = text.indexOf(label, cursor);
+    if (labelIndex === -1) {
+      unplacedControls.push({ index, label, reference });
+      continue;
+    }
+    annotations.push({
+      position: labelIndex + label.length,
+      index,
+      text: ` @${reference}`,
+    });
+    cursor = labelIndex + label.length;
+  }
+
+  for (const control of unplacedControls) {
+    const nextControl = annotations.find(
+      ({ index }) => index > control.index,
+    );
+    const previousControl = annotations
+      .filter(({ index }) => index < control.index)
+      .at(-1);
+    annotations.push({
+      position:
+        nextControl?.position ??
+        previousControl?.position ??
+        text.length,
+      index: control.index,
+      text: ` ${control.label} @${control.reference}`,
+    });
+  }
+
+  annotations.sort(
+    (left, right) => left.position - right.position || left.index - right.index,
+  );
+  const chunks = [];
+  for (const annotation of annotations) {
+    chunks.push(text.slice(cursor, annotation.position), annotation.text);
+    cursor = annotation.position;
+  }
+  chunks.push(text.slice(cursor));
+  return chunks.join("");
 };
 
 const waitForRenderedPage = async (activePage) => {
@@ -500,9 +546,9 @@ const describeControls = async (activePage) => {
       throw new Error("A visible control disappeared while building the page snapshot.");
     }
     currentControlReferences.set(reference, { element, text, fillable });
-    describedControls.push(`${text} @${reference}`);
+    describedControls.push({ index, text, reference });
   }
-  return describedControls.join(" | ");
+  return describedControls;
 };
 
 const findControl = async (activePage, reference, action) => {
