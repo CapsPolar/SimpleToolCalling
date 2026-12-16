@@ -27,12 +27,65 @@ const requireString = (value, name) => {
   return value.trim();
 };
 
+const installSameTabNavigation = async (activePage) => {
+  await activePage.addInitScript(() => {
+    window.open = (url) => {
+      if (typeof url !== "string" || !url.trim() || url === "about:blank") {
+        return null;
+      }
+
+      window.location.assign(url);
+      return window;
+    };
+
+    document.addEventListener(
+      "click",
+      (event) => {
+        if (!(event.target instanceof Element)) {
+          return;
+        }
+
+        const link = event.target.closest("a[target], area[target]");
+        if (link?.hasAttribute("target")) {
+          link.setAttribute("target", "_self");
+        }
+
+        const base = document.querySelector("base[target]");
+        if (base?.hasAttribute("target")) {
+          base.setAttribute("target", "_self");
+        }
+
+        const submitter = event.target.closest(
+          "button[formtarget], input[formtarget]",
+        );
+        if (submitter?.hasAttribute("formtarget")) {
+          submitter.setAttribute("formtarget", "_self");
+        }
+      },
+      true,
+    );
+
+    document.addEventListener(
+      "submit",
+      (event) => {
+        const form = event.target;
+        if (form instanceof HTMLFormElement && form.hasAttribute("target")) {
+          form.setAttribute("target", "_self");
+        }
+      },
+      true,
+    );
+  });
+};
+
 const getPage = async () => {
   if (!browser?.isConnected()) {
     browser = await chromium.launch({ headless: false });
     page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
+    await installSameTabNavigation(page);
   } else if (!page || page.isClosed()) {
     page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
+    await installSameTabNavigation(page);
   }
   return page;
 };
@@ -876,7 +929,7 @@ export const tools = [
   ),
   makeTool(
     "click_control",
-    "Click a currently visible clickable control using its @ reference from the latest browser result. Returns the updated page-content view with inline interactive references.",
+    "Click a currently visible clickable control using its @ reference from the latest browser result. Links and scripted navigations that normally open a new tab are redirected into the current tab when possible. Returns the updated page-content view with inline interactive references.",
     {
       reference: {
         type: "string",
