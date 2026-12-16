@@ -507,20 +507,24 @@ const getVisibleControls = async (activePage) => {
       indexes.map((index) => {
         const element = nodes[index];
         const type = element.getAttribute("type")?.toLowerCase();
-        const label =
+        const label = [
           Array.from(element.labels || [])
             .map((item) => item.innerText.trim())
             .filter(Boolean)
-            .join(" ") ||
-          element.getAttribute("aria-label") ||
-          element.getAttribute("placeholder") ||
-          element.innerText?.trim() ||
-          (["button", "submit", "reset"].includes(type)
-            ? element.value
-            : "") ||
-          element.getAttribute("title") ||
-          element.getAttribute("name") ||
-          "(unlabeled)";
+            .join(" "),
+          element.getAttribute("aria-label"),
+          element.getAttribute("placeholder"),
+          element.innerText,
+          ["button", "submit", "reset"].includes(type) ? element.value : "",
+          element.getAttribute("title"),
+          element.getAttribute("name"),
+        ]
+          .map((candidate) => candidate?.replace(/\s+/g, " ").trim())
+          .find(Boolean);
+        if (!label) {
+          return null;
+        }
+
         return {
           index,
           fillable:
@@ -537,13 +541,13 @@ const getVisibleControls = async (activePage) => {
                 "radio",
                 "file",
               ].includes(type)),
-          text: label.replace(/\s+/g, " ").slice(0, 200),
+          text: label.slice(0, 200),
         };
       }),
     visibleIndexes,
   );
   const elements = await locator.elementHandles();
-  return controls.map((control, visibleIndex) => {
+  return controls.filter(Boolean).map((control, visibleIndex) => {
     const element = elements[control.index];
     if (!element) {
       throw new Error(
