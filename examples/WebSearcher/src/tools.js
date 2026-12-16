@@ -14,6 +14,8 @@ let browser;
 let page;
 let previousPageText;
 let previousPageUrl;
+let nextControlReference = 0;
+let currentControlReferences = new Map();
 
 const isRecord = (value) =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -25,11 +27,21 @@ const requireString = (value, name) => {
   return value.trim();
 };
 
+const clearControlReferences = async () => {
+  const references = currentControlReferences;
+  currentControlReferences = new Map();
+  for (const { element } of references.values()) {
+    await element.dispose();
+  }
+};
+
 const getPage = async () => {
   if (!browser?.isConnected()) {
+    currentControlReferences.clear();
     browser = await chromium.launch({ headless: false });
     page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
   } else if (!page || page.isClosed()) {
+    currentControlReferences.clear();
     page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
   }
   return page;
@@ -291,7 +303,7 @@ const describePage = async (activePage) => {
     "",
     textDescription,
     "",
-    controlDescription,
+    `Interactive controls: ${controlDescription || "(none)"}`,
   ].join("\n");
 };
 
@@ -413,6 +425,7 @@ const openUrl = async ({ url }) => {
   }
 
   const activePage = await getPage();
+  await clearControlReferences();
   const response = await activePage.goto(parsedUrl.href, {
     waitUntil: "domcontentloaded",
     timeout: 30_000,
@@ -476,56 +489,83 @@ const getVisibleControls = async (activePage) => {
 
 const describeControls = async (activePage) => {
   const controls = await getVisibleControls(activePage);
-  const clickables = controls
-    .filter(({ fillable }) => !fillable)
-    .map(({ text }) => text);
-  const fillables = controls
-    .filter(({ fillable }) => fillable)
-    .map(({ text }) => text);
-  return `Clickables: ${JSON.stringify(clickables)}\nFillables: ${JSON.stringify(fillables)}`;
+  await clearControlReferences();
+
+  const locator = activePage.locator(interactiveControlSelector);
+  const describedControls = [];
+  for (const { index, text, fillable } of controls) {
+    const reference = (nextControlReference++).toString(36);
+    const element = await locator.nth(index).elementHandle();
+    if (!element) {
+      throw new Error("A visible control disappeared while building the page snapshot.");
+    }
+    currentControlReferences.set(reference, { element, text, fillable });
+    describedControls.push(`${text} @${reference}`);
+  }
+  return describedControls.join(" | ");
 };
 
-const findControl = async (activePage, controlText, action) => {
-  const matchingControls = (await getVisibleControls(activePage)).filter(
-    ({ text, fillable }) =>
-      text === controlText && (action === "fill" ? fillable : !fillable),
+const findControl = async (activePage, reference, action) => {
+  const control = currentControlReferences.get(reference);
+  if (!control) {
+    throw new Error(
+      `No current control matches reference "@${reference}". Use the latest browser result for a current reference.`,
+    );
+  }
+  if (control.fillable !== (action === "fill")) {
+    throw new Error(
+      `Control "@${reference}" (${JSON.stringify(control.text)}) is ${control.fillable ? "fillable" : "clickable"}; use ${control.fillable ? "fill_control" : "click_control"} instead.`,
+    );
+  }
+  const index = await control.element.evaluate((element, selector) => {
+    if (!element.isConnected) {
+      return -1;
+    }
+    return Array.prototype.indexOf.call(
+      document.querySelectorAll(selector),
+      element,
+    );
+  }, interactiveControlSelector);
+  const currentControl = (await getVisibleControls(activePage)).find(
+    ({ index: currentIndex }) => currentIndex === index,
   );
-  if (matchingControls.length === 0) {
+  if (
+    !currentControl ||
+    currentControl.text !== control.text ||
+    currentControl.fillable !== control.fillable
+  ) {
     throw new Error(
-      `No current ${action === "fill" ? "fillable" : "clickable"} control matches "${controlText}". Use the latest browser result for the exact control text.`,
+      `Control "@${reference}" is no longer available as shown. Use the latest browser result for a current reference.`,
     );
   }
-  if (matchingControls.length > 1) {
-    throw new Error(
-      `More than one interactive control matches "${controlText}". Choose a uniquely labeled control if available.`,
-    );
-  }
-
-  const locator = activePage
-    .locator(interactiveControlSelector)
-    .nth(matchingControls[0].index);
-  return locator;
+  return control.element;
 };
 
-const clickControl = async ({ control }) => {
-  const controlText = requireString(control, "click_control");
+const clickControl = async ({ reference }) => {
+  const controlReference = requireString(reference, "click_control");
+  if (!/^[a-z0-9]+$/.test(controlReference)) {
+    throw new Error("click_control requires a lowercase alphanumeric reference.");
+  }
   const activePage = requireOpenPage();
-  const locator = await findControl(activePage, controlText, "click");
-  await locator.click({ timeout: 10_000 });
+  const element = await findControl(activePage, controlReference, "click");
+  await element.click({ timeout: 10_000 });
 
   await waitForVisualStability(activePage);
   return await describePage(activePage);
 };
 
-const fillControl = async ({ control, value }) => {
-  const controlText = requireString(control, "fill_control");
+const fillControl = async ({ reference, value }) => {
+  const controlReference = requireString(reference, "fill_control");
+  if (!/^[a-z0-9]+$/.test(controlReference)) {
+    throw new Error("fill_control requires a lowercase alphanumeric reference.");
+  }
+  const activePage = requireOpenPage();
+  const element = await findControl(activePage, controlReference, "fill");
   if (typeof value !== "string") {
     throw new Error("fill_control requires a string value.");
   }
-  const activePage = requireOpenPage();
-  const locator = await findControl(activePage, controlText, "fill");
-  await locator.fill(value, { timeout: 10_000 });
-  await locator.press("Enter", { timeout: 10_000 });
+  await element.fill(value, { timeout: 10_000 });
+  await element.press("Enter", { timeout: 10_000 });
 
   await waitForVisualStability(activePage);
   return await describePage(activePage);
@@ -787,7 +827,7 @@ const makeTool = (name, description, properties, required, executor) => ({
 export const tools = [
   makeTool(
     "open_url",
-    "Open an HTTP(S) URL in the visible browser and return the page title, URL, status, visible text, and controls.",
+    "Open an HTTP(S) URL in the visible browser and return the page title, URL, status, visible text, and interactive controls with unique @references.",
     {
       url: {
         type: "string",
@@ -799,35 +839,35 @@ export const tools = [
   ),
   makeTool(
     "click_control",
-    "Click a currently visible clickable control using its exact text from the Clickables array returned by open_url or the latest browser action. Returns updated page text and both control arrays.",
+    "Click a currently visible control using its @reference from the latest browser result. Returns updated page text and current controls. If the reference is fillable, the tool reports that fill_control should be used instead.",
     {
-      control: {
+      reference: {
         type: "string",
-        description: "Exact plain text from the latest Clickables array.",
+        description: "Lowercase alphanumeric reference shown after @ in the latest browser result.",
       },
     },
-    ["control"],
+    ["reference"],
     clickControl,
   ),
   makeTool(
     "fill_control",
-    "Fill a currently visible text field using its exact text from the Fillables array returned by open_url or the latest browser action, then press Enter. Returns updated page text and both control arrays.",
+    "Fill a currently visible text field using its @reference from the latest browser result, then press Enter. Returns updated page text and current controls. If the reference is clickable, the tool reports that click_control should be used instead.",
     {
-      control: {
+      reference: {
         type: "string",
-        description: "Exact plain text from the latest Fillables array.",
+        description: "Lowercase alphanumeric reference shown after @ in the latest browser result.",
       },
       value: {
         type: "string",
         description: "Text to enter in the field.",
       },
     },
-    ["control", "value"],
+    ["reference", "value"],
     fillControl,
   ),
   makeTool(
     "scroll_page",
-    "Scroll the focused or most relevant visible scrollable container (such as a modal or popup) by about 85% of its visible height, then return page text changes and the Clickables and Fillables arrays. Falls back to the page when no inner container can scroll. Direction defaults to down; use up to revisit the previous area.",
+    "Scroll the focused or most relevant visible scrollable container (such as a modal or popup) by about 85% of its visible height, then return page text changes and current interactive controls with unique @references. Falls back to the page when no inner container can scroll. Direction defaults to down; use up to revisit the previous area.",
     {
       direction: {
         type: "string",
