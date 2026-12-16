@@ -536,6 +536,7 @@ const fillControl = async ({ control, value }) => {
   const activePage = requireOpenPage();
   const locator = await findControl(activePage, controlText, "fill");
   await locator.fill(value, { timeout: 10_000 });
+  await locator.press("Enter", { timeout: 10_000 });
 
   await waitForVisualStability(activePage);
   return await describePage(activePage);
@@ -821,7 +822,7 @@ export const tools = [
   ),
   makeTool(
     "fill_control",
-    "Fill a currently visible text field using its exact text from the array returned by open_url or the latest browser action. Returns updated page text and the current array of controls.",
+    "Fill a currently visible text field using its exact text from the array returned by open_url or the latest browser action, then press Enter. Returns updated page text and the current array of controls.",
     {
       control: {
         type: "string",
