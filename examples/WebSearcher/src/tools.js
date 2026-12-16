@@ -14,6 +14,8 @@ let browser;
 let page;
 let previousPageText;
 let previousPageUrl;
+let latestControlPage;
+let latestControlReferences = new Map();
 
 const isRecord = (value) =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -148,7 +150,7 @@ const getViewportVisibleIndexes = (elements) => {
 };
 
 const describePage = async (activePage) => {
-  const [title, url, viewport, text] = await Promise.all([
+  const [title, url, viewport, controls] = await Promise.all([
     activePage.title(),
     Promise.resolve(activePage.url()),
     activePage.evaluate(() => ({
@@ -157,7 +159,10 @@ const describePage = async (activePage) => {
       scrollX: Math.round(window.scrollX),
       scrollY: Math.round(window.scrollY),
     })),
-    activePage.locator("body").evaluate((body) => {
+    getVisibleControls(activePage),
+  ]);
+  const text = await activePage.locator("body").evaluate(
+    (body, { controls, controlSelector }) => {
       const isVisibleTextRect = (rect, element) => {
         if (
           rect.width <= 0 ||
@@ -214,8 +219,30 @@ const describePage = async (activePage) => {
         return true;
       };
 
+      const controlElements = Array.from(
+        document.querySelectorAll(controlSelector),
+      );
+      const referencesByAnchor = new WeakMap();
+      for (const control of controls) {
+        const element = controlElements[control.index];
+        if (!element) {
+          continue;
+        }
+
+        const anchors =
+          control.fillable && element.labels?.length
+            ? Array.from(element.labels)
+            : [element];
+        for (const anchor of anchors) {
+          const references = referencesByAnchor.get(anchor) || [];
+          references.push(control);
+          referencesByAnchor.set(anchor, references);
+        }
+      }
+
       const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
       const visibleWords = [];
+      const renderedReferences = new Set();
       let node;
       while ((node = walker.nextNode())) {
         const element = node.parentElement;
@@ -237,6 +264,26 @@ const describePage = async (activePage) => {
           continue;
         }
 
+        let controlReferences;
+        for (let anchor = element; anchor; anchor = anchor.parentElement) {
+          controlReferences = referencesByAnchor.get(anchor);
+          if (controlReferences) {
+            break;
+          }
+        }
+        if (controlReferences) {
+          for (const control of controlReferences) {
+            if (!renderedReferences.has(control.reference)) {
+              const kind = control.fillable ? "fillable" : "clickable";
+              visibleWords.push(
+                `[${kind} ${control.reference}: ${JSON.stringify(control.text)}]`,
+              );
+              renderedReferences.add(control.reference);
+            }
+          }
+          continue;
+        }
+
         const wordPattern = /\S+/g;
         let match;
         while ((match = wordPattern.exec(text))) {
@@ -253,9 +300,27 @@ const describePage = async (activePage) => {
         }
       }
 
+      const controlsWithoutVisibleText = controls.filter(
+        ({ reference }) => !renderedReferences.has(reference),
+      );
+      if (controlsWithoutVisibleText.length > 0) {
+        visibleWords.push(
+          `\n${controlsWithoutVisibleText
+            .map(
+              ({ reference, fillable, text: label }) =>
+                `[${fillable ? "fillable" : "clickable"} ${reference}: ${JSON.stringify(label)}]`,
+            )
+            .join(" ")}`,
+        );
+      }
+
       return visibleWords.join(" ");
-    }),
-  ]);
+    },
+    {
+      controls: controls.map(({ element, ...control }) => control),
+      controlSelector: interactiveControlSelector,
+    },
+  );
   const clipped = text.length > maxPageTextLength;
   const displayedText = clipped
     ? `${text.slice(0, maxPageTextLength)}\n\n[Visible page text truncated.]`
@@ -266,13 +331,19 @@ const describePage = async (activePage) => {
     : getTextDelta(previousPageText, displayedText);
   previousPageUrl = url;
   previousPageText = displayedText;
-  const controlDescription = await describeControls(activePage);
+  latestControlPage = activePage;
+  latestControlReferences = new Map(
+    controls.map(({ reference, text: label, fillable, element }) => [
+      reference,
+      { text: label, fillable, element },
+    ]),
+  );
 
-  let textDescription;
+  let contentDescription;
   if (isInitialSnapshot) {
-    textDescription = `Visible page text (initial snapshot):\n${displayedText || "(No visible page text.)"}`;
+    contentDescription = `Page content (initial snapshot):\n${displayedText || "(No visible page text or interactive controls.)"}`;
   } else if (!textDelta.removed && !textDelta.added) {
-    textDescription = "Visible page text: no changes since the previous page result.";
+    contentDescription = "Page content: no changes since the previous result.";
   } else {
     const changes = [];
     if (textDelta.removed) {
@@ -281,7 +352,7 @@ const describePage = async (activePage) => {
     if (textDelta.added) {
       changes.push(`Added:\n${textDelta.added}`);
     }
-    textDescription = `Visible page text changes since the previous page result:\n${changes.join("\n")}`;
+    contentDescription = `Page content changes since the previous result:\n${changes.join("\n")}`;
   }
 
   return [
@@ -289,9 +360,7 @@ const describePage = async (activePage) => {
     `URL: ${url}`,
     `Viewport: ${viewport.width}x${viewport.height}; scroll position: ${viewport.scrollX}, ${viewport.scrollY}`,
     "",
-    textDescription,
-    "",
-    controlDescription,
+    contentDescription,
   ].join("\n");
 };
 
@@ -413,6 +482,8 @@ const openUrl = async ({ url }) => {
   }
 
   const activePage = await getPage();
+  latestControlPage = undefined;
+  latestControlReferences.clear();
   const response = await activePage.goto(parsedUrl.href, {
     waitUntil: "domcontentloaded",
     timeout: 30_000,
@@ -471,61 +542,63 @@ const getVisibleControls = async (activePage) => {
       }),
     visibleIndexes,
   );
-  return controls;
+  const elements = await locator.elementHandles();
+  return controls.map((control, visibleIndex) => {
+    const element = elements[control.index];
+    if (!element) {
+      throw new Error(
+        "The page changed while capturing its controls. Use the latest browser result and try again.",
+      );
+    }
+
+    return {
+      ...control,
+      reference: `@a${(visibleIndex + 1).toString(36)}`,
+      element,
+    };
+  });
 };
 
-const describeControls = async (activePage) => {
-  const controls = await getVisibleControls(activePage);
-  const clickables = controls
-    .filter(({ fillable }) => !fillable)
-    .map(({ text }) => text);
-  const fillables = controls
-    .filter(({ fillable }) => fillable)
-    .map(({ text }) => text);
-  return `Clickables: ${JSON.stringify(clickables)}\nFillables: ${JSON.stringify(fillables)}`;
-};
-
-const findControl = async (activePage, controlText, action) => {
-  const matchingControls = (await getVisibleControls(activePage)).filter(
-    ({ text, fillable }) =>
-      text === controlText && (action === "fill" ? fillable : !fillable),
-  );
-  if (matchingControls.length === 0) {
+const findControl = async (activePage, reference, action) => {
+  const controlReference = requireString(reference, `${action}_control`);
+  const previousControl = latestControlReferences.get(controlReference);
+  if (
+    latestControlPage !== activePage ||
+    !/^@a[a-z0-9]+$/.test(controlReference) ||
+    !previousControl
+  ) {
     throw new Error(
-      `No current ${action === "fill" ? "fillable" : "clickable"} control matches "${controlText}". Use the latest browser result for the exact control text.`,
+      `No current control matches reference "${controlReference}". Use a reference from the latest browser result.`,
     );
   }
-  if (matchingControls.length > 1) {
+
+  const shouldBeFillable = action === "fill";
+  if (previousControl.fillable !== shouldBeFillable) {
     throw new Error(
-      `More than one interactive control matches "${controlText}". Choose a uniquely labeled control if available.`,
+      `Reference "${controlReference}" is not a ${shouldBeFillable ? "fillable" : "clickable"} control.`,
     );
   }
 
-  const locator = activePage
-    .locator(interactiveControlSelector)
-    .nth(matchingControls[0].index);
-  return locator;
+  return previousControl.element;
 };
 
-const clickControl = async ({ control }) => {
-  const controlText = requireString(control, "click_control");
+const clickControl = async ({ reference }) => {
   const activePage = requireOpenPage();
-  const locator = await findControl(activePage, controlText, "click");
-  await locator.click({ timeout: 10_000 });
+  const element = await findControl(activePage, reference, "click");
+  await element.click({ timeout: 10_000 });
 
   await waitForVisualStability(activePage);
   return await describePage(activePage);
 };
 
-const fillControl = async ({ control, value }) => {
-  const controlText = requireString(control, "fill_control");
+const fillControl = async ({ reference, value }) => {
   if (typeof value !== "string") {
     throw new Error("fill_control requires a string value.");
   }
   const activePage = requireOpenPage();
-  const locator = await findControl(activePage, controlText, "fill");
-  await locator.fill(value, { timeout: 10_000 });
-  await locator.press("Enter", { timeout: 10_000 });
+  const element = await findControl(activePage, reference, "fill");
+  await element.fill(value, { timeout: 10_000 });
+  await element.press("Enter", { timeout: 10_000 });
 
   await waitForVisualStability(activePage);
   return await describePage(activePage);
@@ -787,7 +860,7 @@ const makeTool = (name, description, properties, required, executor) => ({
 export const tools = [
   makeTool(
     "open_url",
-    "Open an HTTP(S) URL in the visible browser and return the page title, URL, status, visible text, and controls.",
+    "Open an HTTP(S) URL in the visible browser and return the page title, URL, status, and a single page-content view with inline references for visible interactive controls.",
     {
       url: {
         type: "string",
@@ -799,35 +872,35 @@ export const tools = [
   ),
   makeTool(
     "click_control",
-    "Click a currently visible clickable control using its exact text from the Clickables array returned by open_url or the latest browser action. Returns updated page text and both control arrays.",
+    "Click a currently visible clickable control using its @ reference from the latest browser result. Returns the updated page-content view with inline interactive references.",
     {
-      control: {
+      reference: {
         type: "string",
-        description: "Exact plain text from the latest Clickables array.",
+        description: "A clickable @ reference such as @a1 from the latest browser result.",
       },
     },
-    ["control"],
+    ["reference"],
     clickControl,
   ),
   makeTool(
     "fill_control",
-    "Fill a currently visible text field using its exact text from the Fillables array returned by open_url or the latest browser action, then press Enter. Returns updated page text and both control arrays.",
+    "Fill a currently visible text field using its @ reference from the latest browser result, then press Enter. Returns the updated page-content view with inline interactive references.",
     {
-      control: {
+      reference: {
         type: "string",
-        description: "Exact plain text from the latest Fillables array.",
+        description: "A fillable @ reference such as @a1 from the latest browser result.",
       },
       value: {
         type: "string",
         description: "Text to enter in the field.",
       },
     },
-    ["control", "value"],
+    ["reference", "value"],
     fillControl,
   ),
   makeTool(
     "scroll_page",
-    "Scroll the focused or most relevant visible scrollable container (such as a modal or popup) by about 85% of its visible height, then return page text changes and the Clickables and Fillables arrays. Falls back to the page when no inner container can scroll. Direction defaults to down; use up to revisit the previous area.",
+    "Scroll the focused or most relevant visible scrollable container (such as a modal or popup) by about 85% of its visible height, then return the updated page-content view with inline interactive references. Falls back to the page when no inner container can scroll. Direction defaults to down; use up to revisit the previous area.",
     {
       direction: {
         type: "string",
