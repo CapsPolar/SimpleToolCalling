@@ -80,11 +80,14 @@ const installSameTabNavigation = async (activePage) => {
 
 const getPage = async () => {
   if (!browser?.isConnected()) {
-    browser = await chromium.launch({ headless: false });
-    page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
+    browser = await chromium.launch({
+      headless: false,
+      args: ["--start-maximized"],
+    });
+    page = await browser.newPage({ viewport: null });
     await installSameTabNavigation(page);
   } else if (!page || page.isClosed()) {
-    page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
+    page = await browser.newPage({ viewport: null });
     await installSameTabNavigation(page);
   }
   return page;
