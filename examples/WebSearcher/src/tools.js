@@ -1,10 +1,7 @@
 import { chromium } from "playwright";
 
 const maxPageTextLength = 12_000;
-const pageStabilityDelayMs = 1_000;
-const pageStabilityIntervalMs = 2_000;
-const pageStabilityPollIntervalMs = 250;
-const pageStabilityTimeoutMs = 5_000;
+const pageSnapshotDelayMs = 2_000;
 const clickableControlSelector =
   'button, a[href], select, input[type="button"], input[type="submit"], input[type="reset"], input[type="checkbox"], input[type="radio"], [role="button"], [role="link"]';
 const fillableControlSelector =
@@ -420,106 +417,8 @@ const describePage = async (activePage) => {
   ].join("\n");
 };
 
-const waitForRenderedPage = async (activePage) => {
-  try {
-    await activePage.waitForFunction(
-      (controlSelector) => {
-        if (document.body?.innerText.trim()) {
-          return true;
-        }
-
-        return Array.from(document.querySelectorAll(controlSelector)).some(
-          (element) => {
-            const style = window.getComputedStyle(element);
-            const rect = element.getBoundingClientRect();
-            return (
-              style.display !== "none" &&
-              style.visibility !== "hidden" &&
-              style.visibility !== "collapse" &&
-              rect.width > 0 &&
-              rect.height > 0 &&
-              rect.right > 0 &&
-              rect.bottom > 0 &&
-              rect.left < window.innerWidth &&
-              rect.top < window.innerHeight
-            );
-          },
-        );
-      },
-      interactiveControlSelector,
-      { timeout: 10_000 },
-    );
-    return true;
-  } catch (error) {
-    if (error instanceof Error && error.name === "TimeoutError") {
-      return false;
-    }
-    throw error;
-  }
-};
-
-const waitForVisualStability = async (activePage) => {
-  await activePage.waitForTimeout(pageStabilityDelayMs);
-
-  await activePage.evaluate(
-    ({ stabilityInterval, pollInterval, timeout }) =>
-      new Promise((resolve, reject) => {
-        let stableSince = performance.now();
-        let pollTimer;
-        let timeoutTimer;
-        const observer = new MutationObserver(() => {
-          stableSince = performance.now();
-        });
-
-        const cleanup = () => {
-          observer.disconnect();
-          window.removeEventListener("load", resetStability, true);
-          window.removeEventListener("resize", resetStability);
-          window.removeEventListener("scroll", resetStability, true);
-          clearInterval(pollTimer);
-          clearTimeout(timeoutTimer);
-        };
-        const resetStability = () => {
-          stableSince = performance.now();
-        };
-
-        observer.observe(document.documentElement, {
-          attributes: true,
-          childList: true,
-          characterData: true,
-          subtree: true,
-        });
-        window.addEventListener("load", resetStability, true);
-        window.addEventListener("resize", resetStability);
-        window.addEventListener("scroll", resetStability, true);
-
-        pollTimer = setInterval(() => {
-          const hasRunningFiniteAnimation = document
-            .getAnimations()
-            .some(
-              (animation) =>
-                animation.playState === "running" &&
-                animation.effect?.getTiming().iterations !== Infinity,
-            );
-          if (hasRunningFiniteAnimation) {
-            resetStability();
-          } else if (performance.now() - stableSince >= stabilityInterval) {
-            cleanup();
-            resolve();
-          }
-        }, pollInterval);
-
-        timeoutTimer = setTimeout(() => {
-          cleanup();
-          resolve();
-        }, timeout);
-      }),
-    {
-      stabilityInterval: pageStabilityIntervalMs,
-      pollInterval: pageStabilityPollIntervalMs,
-      timeout: pageStabilityTimeoutMs,
-    },
-  );
+const waitForPageSnapshot = async (activePage) => {
+  await activePage.waitForTimeout(pageSnapshotDelayMs);
 };
 
 const openUrl = async ({ url }) => {
@@ -544,15 +443,11 @@ const openUrl = async ({ url }) => {
     waitUntil: "domcontentloaded",
     timeout: 30_000,
   });
-  const renderedPageReady = await waitForRenderedPage(activePage);
+  await waitForPageSnapshot(activePage);
   previousPageText = undefined;
   previousPageUrl = undefined;
-  await waitForVisualStability(activePage);
   const pageDetails = await describePage(activePage);
-  const readinessWarning = renderedPageReady
-    ? ""
-    : "\nWarning: No rendered page text or visible controls appeared within 10 seconds; the page snapshot may be incomplete.";
-  return `${response ? `HTTP status: ${response.status()}\n` : ""}${pageDetails}${readinessWarning}`;
+  return `${response ? `HTTP status: ${response.status()}\n` : ""}${pageDetails}`;
 };
 
 const getVisibleControls = async (activePage) => {
@@ -646,8 +541,8 @@ const clickControl = async ({ reference }) => {
   const activePage = requireOpenPage();
   const element = await findControl(activePage, reference, "click");
   await element.click({ timeout: 10_000 });
+  await waitForPageSnapshot(activePage);
 
-  await waitForVisualStability(activePage);
   return await describePage(activePage);
 };
 
@@ -659,8 +554,8 @@ const fillControl = async ({ reference, value }) => {
   const element = await findControl(activePage, reference, "fill");
   await element.fill(value, { timeout: 10_000 });
   await element.press("Enter", { timeout: 10_000 });
+  await waitForPageSnapshot(activePage);
 
-  await waitForVisualStability(activePage);
   return await describePage(activePage);
 };
 
@@ -883,7 +778,7 @@ const scrollPage = async ({ direction = "down" }) => {
     };
   }, direction);
 
-  await waitForVisualStability(activePage);
+  await waitForPageSnapshot(activePage);
   const pageResult = await describePage(activePage);
   return [
     `Scroll target: ${scrollTarget.name}${scrollTarget.moved ? `; scroll position: ${scrollTarget.position}` : "; already at the boundary"}`,
