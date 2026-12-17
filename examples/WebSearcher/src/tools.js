@@ -14,8 +14,8 @@ let browser;
 let page;
 let previousPageText;
 let previousPageUrl;
-let nextControlReference = 0;
-let currentControlReferences = new Map();
+let latestControlPage;
+let latestControlReferences = new Map();
 
 const isRecord = (value) =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -27,22 +27,68 @@ const requireString = (value, name) => {
   return value.trim();
 };
 
-const clearControlReferences = async () => {
-  const references = currentControlReferences;
-  currentControlReferences = new Map();
-  for (const { element } of references.values()) {
-    await element.dispose();
-  }
+const installSameTabNavigation = async (activePage) => {
+  await activePage.addInitScript(() => {
+    window.open = (url) => {
+      if (typeof url !== "string" || !url.trim() || url === "about:blank") {
+        return null;
+      }
+
+      window.location.assign(url);
+      return window;
+    };
+
+    document.addEventListener(
+      "click",
+      (event) => {
+        if (!(event.target instanceof Element)) {
+          return;
+        }
+
+        const link = event.target.closest("a[target], area[target]");
+        if (link?.hasAttribute("target")) {
+          link.setAttribute("target", "_self");
+        }
+
+        const base = document.querySelector("base[target]");
+        if (base?.hasAttribute("target")) {
+          base.setAttribute("target", "_self");
+        }
+
+        const submitter = event.target.closest(
+          "button[formtarget], input[formtarget]",
+        );
+        if (submitter?.hasAttribute("formtarget")) {
+          submitter.setAttribute("formtarget", "_self");
+        }
+      },
+      true,
+    );
+
+    document.addEventListener(
+      "submit",
+      (event) => {
+        const form = event.target;
+        if (form instanceof HTMLFormElement && form.hasAttribute("target")) {
+          form.setAttribute("target", "_self");
+        }
+      },
+      true,
+    );
+  });
 };
 
 const getPage = async () => {
   if (!browser?.isConnected()) {
-    currentControlReferences.clear();
-    browser = await chromium.launch({ headless: false });
-    page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
+    browser = await chromium.launch({
+      headless: false,
+      args: ["--start-maximized"],
+    });
+    page = await browser.newPage({ viewport: null });
+    await installSameTabNavigation(page);
   } else if (!page || page.isClosed()) {
-    currentControlReferences.clear();
-    page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
+    page = await browser.newPage({ viewport: null });
+    await installSameTabNavigation(page);
   }
   return page;
 };
@@ -86,7 +132,10 @@ const getTextDelta = (previousText, currentText) => {
   };
 };
 
-const getViewportVisibleIndexes = (elements) => {
+const getViewportVisibleIndexes = (
+  elements,
+  includeClippedAncestors = true,
+) => {
   const isVisible = (element) => {
     const style = window.getComputedStyle(element);
     if (
@@ -122,32 +171,34 @@ const getViewportVisibleIndexes = (elements) => {
       return false;
     }
 
-    for (
-      let ancestor = element.parentElement;
-      ancestor;
-      ancestor = ancestor.parentElement
-    ) {
-      const ancestorStyle = window.getComputedStyle(ancestor);
-      const clipsX = ["hidden", "clip", "scroll", "auto"].includes(
-        ancestorStyle.overflowX,
-      );
-      const clipsY = ["hidden", "clip", "scroll", "auto"].includes(
-        ancestorStyle.overflowY,
-      );
-      if (!clipsX && !clipsY) {
-        continue;
-      }
-
-      const ancestorRect = ancestor.getBoundingClientRect();
-      const clipLeft = ancestorRect.left + ancestor.clientLeft;
-      const clipTop = ancestorRect.top + ancestor.clientTop;
-      const clipRight = clipLeft + ancestor.clientWidth;
-      const clipBottom = clipTop + ancestor.clientHeight;
-      if (
-        (clipsX && (rect.right <= clipLeft || rect.left >= clipRight)) ||
-        (clipsY && (rect.bottom <= clipTop || rect.top >= clipBottom))
+    if (includeClippedAncestors) {
+      for (
+        let ancestor = element.parentElement;
+        ancestor;
+        ancestor = ancestor.parentElement
       ) {
-        return false;
+        const ancestorStyle = window.getComputedStyle(ancestor);
+        const clipsX = ["hidden", "clip", "scroll", "auto"].includes(
+          ancestorStyle.overflowX,
+        );
+        const clipsY = ["hidden", "clip", "scroll", "auto"].includes(
+          ancestorStyle.overflowY,
+        );
+        if (!clipsX && !clipsY) {
+          continue;
+        }
+
+        const ancestorRect = ancestor.getBoundingClientRect();
+        const clipLeft = ancestorRect.left + ancestor.clientLeft;
+        const clipTop = ancestorRect.top + ancestor.clientTop;
+        const clipRight = clipLeft + ancestor.clientWidth;
+        const clipBottom = clipTop + ancestor.clientHeight;
+        if (
+          (clipsX && (rect.right <= clipLeft || rect.left >= clipRight)) ||
+          (clipsY && (rect.bottom <= clipTop || rect.top >= clipBottom))
+        ) {
+          return false;
+        }
       }
     }
 
@@ -160,7 +211,7 @@ const getViewportVisibleIndexes = (elements) => {
 };
 
 const describePage = async (activePage) => {
-  const [title, url, viewport, pageText] = await Promise.all([
+  const [title, url, viewport, controls] = await Promise.all([
     activePage.title(),
     Promise.resolve(activePage.url()),
     activePage.evaluate(() => ({
@@ -169,7 +220,10 @@ const describePage = async (activePage) => {
       scrollX: Math.round(window.scrollX),
       scrollY: Math.round(window.scrollY),
     })),
-    activePage.locator("body").evaluate((body) => {
+    getVisibleControls(activePage),
+  ]);
+  const text = await activePage.locator("body").evaluate(
+    (body, { controls, controlSelector }) => {
       const isVisibleTextRect = (rect, element) => {
         if (
           rect.width <= 0 ||
@@ -194,40 +248,33 @@ const describePage = async (activePage) => {
           }
         }
 
-        for (
-          let ancestor = element;
-          ancestor;
-          ancestor = ancestor.parentElement
-        ) {
-          const style = window.getComputedStyle(ancestor);
-          const clipsX = ["hidden", "clip", "scroll", "auto"].includes(
-            style.overflowX,
-          );
-          const clipsY = ["hidden", "clip", "scroll", "auto"].includes(
-            style.overflowY,
-          );
-          if (!clipsX && !clipsY) {
-            continue;
-          }
-
-          const ancestorRect = ancestor.getBoundingClientRect();
-          const clipLeft = ancestorRect.left + ancestor.clientLeft;
-          const clipTop = ancestorRect.top + ancestor.clientTop;
-          const clipRight = clipLeft + ancestor.clientWidth;
-          const clipBottom = clipTop + ancestor.clientHeight;
-          if (
-            (clipsX && (rect.right <= clipLeft || rect.left >= clipRight)) ||
-            (clipsY && (rect.bottom <= clipTop || rect.top >= clipBottom))
-          ) {
-            return false;
-          }
-        }
-
         return true;
       };
 
+      const controlElements = Array.from(
+        document.querySelectorAll(controlSelector),
+      );
+      const referencesByAnchor = new WeakMap();
+      for (const control of controls) {
+        const element = controlElements[control.index];
+        if (!element) {
+          continue;
+        }
+
+        const anchors =
+          control.fillable && element.labels?.length
+            ? Array.from(element.labels)
+            : [element];
+        for (const anchor of anchors) {
+          const references = referencesByAnchor.get(anchor) || [];
+          references.push(control);
+          referencesByAnchor.set(anchor, references);
+        }
+      }
+
       const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
       const visibleWords = [];
+      const renderedReferences = new Set();
       let node;
       while ((node = walker.nextNode())) {
         const element = node.parentElement;
@@ -249,6 +296,26 @@ const describePage = async (activePage) => {
           continue;
         }
 
+        let controlReferences;
+        for (let anchor = element; anchor; anchor = anchor.parentElement) {
+          controlReferences = referencesByAnchor.get(anchor);
+          if (controlReferences) {
+            break;
+          }
+        }
+        if (controlReferences) {
+          for (const control of controlReferences) {
+            if (!renderedReferences.has(control.reference)) {
+              const kind = control.fillable ? "fillable" : "clickable";
+              visibleWords.push(
+                `[${kind} ${control.reference}: ${JSON.stringify(control.text)}]`,
+              );
+              renderedReferences.add(control.reference);
+            }
+          }
+          continue;
+        }
+
         const wordPattern = /\S+/g;
         let match;
         while ((match = wordPattern.exec(text))) {
@@ -265,11 +332,27 @@ const describePage = async (activePage) => {
         }
       }
 
+      const controlsWithoutVisibleText = controls.filter(
+        ({ reference }) => !renderedReferences.has(reference),
+      );
+      if (controlsWithoutVisibleText.length > 0) {
+        visibleWords.push(
+          `\n${controlsWithoutVisibleText
+            .map(
+              ({ reference, fillable, text: label }) =>
+                `[${fillable ? "fillable" : "clickable"} ${reference}: ${JSON.stringify(label)}]`,
+            )
+            .join(" ")}`,
+        );
+      }
+
       return visibleWords.join(" ");
-    }),
-  ]);
-  const controls = await describeControls(activePage);
-  const text = addControlReferences(pageText, controls);
+    },
+    {
+      controls: controls.map(({ element, ...control }) => control),
+      controlSelector: interactiveControlSelector,
+    },
+  );
   const clipped = text.length > maxPageTextLength;
   const displayedText = clipped
     ? `${text.slice(0, maxPageTextLength)}\n\n[Visible page text truncated.]`
@@ -280,12 +363,19 @@ const describePage = async (activePage) => {
     : getTextDelta(previousPageText, displayedText);
   previousPageUrl = url;
   previousPageText = displayedText;
+  latestControlPage = activePage;
+  latestControlReferences = new Map(
+    controls.map(({ reference, text: label, fillable, element }) => [
+      reference,
+      { text: label, fillable, element },
+    ]),
+  );
 
-  let textDescription;
+  let contentDescription;
   if (isInitialSnapshot) {
-    textDescription = `Visible page text (initial snapshot):\n${displayedText || "(No visible page text.)"}`;
+    contentDescription = `Page content (initial snapshot):\n${displayedText || "(No visible page text or interactive controls.)"}`;
   } else if (!textDelta.removed && !textDelta.added) {
-    textDescription = "Visible page text: no changes since the previous page result.";
+    contentDescription = "Page content: no changes since the previous result.";
   } else {
     const changes = [];
     if (textDelta.removed) {
@@ -294,7 +384,7 @@ const describePage = async (activePage) => {
     if (textDelta.added) {
       changes.push(`Added:\n${textDelta.added}`);
     }
-    textDescription = `Visible page text changes since the previous page result:\n${changes.join("\n")}`;
+    contentDescription = `Page content changes since the previous result:\n${changes.join("\n")}`;
   }
 
   return [
@@ -302,55 +392,8 @@ const describePage = async (activePage) => {
     `URL: ${url}`,
     `Viewport: ${viewport.width}x${viewport.height}; scroll position: ${viewport.scrollX}, ${viewport.scrollY}`,
     "",
-    textDescription,
+    contentDescription,
   ].join("\n");
-};
-
-const addControlReferences = (text, controls) => {
-  let cursor = 0;
-  const annotations = [];
-  const unplacedControls = [];
-  for (const { index, text: label, reference } of controls) {
-    const labelIndex = text.indexOf(label, cursor);
-    if (labelIndex === -1) {
-      unplacedControls.push({ index, label, reference });
-      continue;
-    }
-    annotations.push({
-      position: labelIndex + label.length,
-      index,
-      text: ` @${reference}`,
-    });
-    cursor = labelIndex + label.length;
-  }
-
-  for (const control of unplacedControls) {
-    const nextControl = annotations.find(
-      ({ index }) => index > control.index,
-    );
-    const previousControl = annotations
-      .filter(({ index }) => index < control.index)
-      .at(-1);
-    annotations.push({
-      position:
-        nextControl?.position ??
-        previousControl?.position ??
-        text.length,
-      index: control.index,
-      text: ` ${control.label} @${control.reference}`,
-    });
-  }
-
-  annotations.sort(
-    (left, right) => left.position - right.position || left.index - right.index,
-  );
-  const chunks = [];
-  for (const annotation of annotations) {
-    chunks.push(text.slice(cursor, annotation.position), annotation.text);
-    cursor = annotation.position;
-  }
-  chunks.push(text.slice(cursor));
-  return chunks.join("");
 };
 
 const waitForRenderedPage = async (activePage) => {
@@ -471,7 +514,8 @@ const openUrl = async ({ url }) => {
   }
 
   const activePage = await getPage();
-  await clearControlReferences();
+  latestControlPage = undefined;
+  latestControlReferences.clear();
   const response = await activePage.goto(parsedUrl.href, {
     waitUntil: "domcontentloaded",
     timeout: 30_000,
@@ -489,26 +533,36 @@ const openUrl = async ({ url }) => {
 
 const getVisibleControls = async (activePage) => {
   const locator = activePage.locator(interactiveControlSelector);
-  const visibleIndexes = await locator.evaluateAll(getViewportVisibleIndexes);
+  let visibleIndexes = await locator.evaluateAll(getViewportVisibleIndexes);
+  if (visibleIndexes.length === 0) {
+    visibleIndexes = await locator.evaluateAll(
+      getViewportVisibleIndexes,
+      false,
+    );
+  }
   const controls = await locator.evaluateAll(
     (nodes, indexes) =>
       indexes.map((index) => {
         const element = nodes[index];
         const type = element.getAttribute("type")?.toLowerCase();
-        const label =
+        const label = [
           Array.from(element.labels || [])
             .map((item) => item.innerText.trim())
             .filter(Boolean)
-            .join(" ") ||
-          element.getAttribute("aria-label") ||
-          element.getAttribute("placeholder") ||
-          element.innerText?.trim() ||
-          (["button", "submit", "reset"].includes(type)
-            ? element.value
-            : "") ||
-          element.getAttribute("title") ||
-          element.getAttribute("name") ||
-          "(unlabeled)";
+            .join(" "),
+          element.getAttribute("aria-label"),
+          element.getAttribute("placeholder"),
+          element.innerText,
+          ["button", "submit", "reset"].includes(type) ? element.value : "",
+          element.getAttribute("title"),
+          element.getAttribute("name"),
+        ]
+          .map((candidate) => candidate?.replace(/\s+/g, " ").trim())
+          .find(Boolean);
+        if (!label) {
+          return null;
+        }
+
         return {
           index,
           fillable:
@@ -525,75 +579,54 @@ const getVisibleControls = async (activePage) => {
                 "radio",
                 "file",
               ].includes(type)),
-          text: label.replace(/\s+/g, " ").slice(0, 200),
+          text: label.slice(0, 200),
         };
       }),
     visibleIndexes,
   );
-  return controls;
-};
-
-const describeControls = async (activePage) => {
-  const controls = await getVisibleControls(activePage);
-  await clearControlReferences();
-
-  const locator = activePage.locator(interactiveControlSelector);
-  const describedControls = [];
-  for (const { index, text, fillable } of controls) {
-    const reference = (nextControlReference++).toString(36);
-    const element = await locator.nth(index).elementHandle();
+  const elements = await locator.elementHandles();
+  return controls.filter(Boolean).map((control, visibleIndex) => {
+    const element = elements[control.index];
     if (!element) {
-      throw new Error("A visible control disappeared while building the page snapshot.");
+      throw new Error(
+        "The page changed while capturing its controls. Use the latest browser result and try again.",
+      );
     }
-    currentControlReferences.set(reference, { element, text, fillable });
-    describedControls.push({ index, text, reference });
-  }
-  return describedControls;
+
+    return {
+      ...control,
+      reference: `@a${(visibleIndex + 1).toString(36)}`,
+      element,
+    };
+  });
 };
 
 const findControl = async (activePage, reference, action) => {
-  const control = currentControlReferences.get(reference);
-  if (!control) {
-    throw new Error(
-      `No current control matches reference "@${reference}". Use the latest browser result for a current reference.`,
-    );
-  }
-  if (control.fillable !== (action === "fill")) {
-    throw new Error(
-      `Control "@${reference}" (${JSON.stringify(control.text)}) is ${control.fillable ? "fillable" : "clickable"}; use ${control.fillable ? "fill_control" : "click_control"} instead.`,
-    );
-  }
-  const index = await control.element.evaluate((element, selector) => {
-    if (!element.isConnected) {
-      return -1;
-    }
-    return Array.prototype.indexOf.call(
-      document.querySelectorAll(selector),
-      element,
-    );
-  }, interactiveControlSelector);
-  const currentControl = (await getVisibleControls(activePage)).find(
-    ({ index: currentIndex }) => currentIndex === index,
-  );
+  const controlReference = requireString(reference, `${action}_control`);
+  const previousControl = latestControlReferences.get(controlReference);
   if (
-    !currentControl ||
-    currentControl.text !== control.text ||
-    currentControl.fillable !== control.fillable
+    latestControlPage !== activePage ||
+    !/^@a[a-z0-9]+$/.test(controlReference) ||
+    !previousControl
   ) {
     throw new Error(
-      `Control "@${reference}" is no longer available as shown. Use the latest browser result for a current reference.`,
+      `No current control matches reference "${controlReference}". Use a reference from the latest browser result.`,
     );
   }
-  return control.element;
+
+  const shouldBeFillable = action === "fill";
+  if (previousControl.fillable !== shouldBeFillable) {
+    throw new Error(
+      `Reference "${controlReference}" is not a ${shouldBeFillable ? "fillable" : "clickable"} control.`,
+    );
+  }
+
+  return previousControl.element;
 };
 
 const clickControl = async ({ reference }) => {
-  const controlReference = requireString(reference, "click_control");
-  if (!/^[a-z0-9]+$/.test(controlReference)) {
-    throw new Error("click_control requires a lowercase alphanumeric reference.");
-  }
   const activePage = requireOpenPage();
-  const element = await findControl(activePage, controlReference, "click");
+  const element = await findControl(activePage, reference, "click");
   await element.click({ timeout: 10_000 });
 
   await waitForVisualStability(activePage);
@@ -601,15 +634,11 @@ const clickControl = async ({ reference }) => {
 };
 
 const fillControl = async ({ reference, value }) => {
-  const controlReference = requireString(reference, "fill_control");
-  if (!/^[a-z0-9]+$/.test(controlReference)) {
-    throw new Error("fill_control requires a lowercase alphanumeric reference.");
-  }
-  const activePage = requireOpenPage();
-  const element = await findControl(activePage, controlReference, "fill");
   if (typeof value !== "string") {
     throw new Error("fill_control requires a string value.");
   }
+  const activePage = requireOpenPage();
+  const element = await findControl(activePage, reference, "fill");
   await element.fill(value, { timeout: 10_000 });
   await element.press("Enter", { timeout: 10_000 });
 
@@ -873,7 +902,7 @@ const makeTool = (name, description, properties, required, executor) => ({
 export const tools = [
   makeTool(
     "open_url",
-    "Open an HTTP(S) URL in the visible browser and return the page title, URL, status, visible text, and interactive controls with unique @references.",
+    "Open an HTTP(S) URL in the visible browser and return the page title, URL, status, and a single page-content view with inline references for visible interactive controls.",
     {
       url: {
         type: "string",
@@ -885,11 +914,11 @@ export const tools = [
   ),
   makeTool(
     "click_control",
-    "Click a currently visible control using its @reference from the latest browser result. Returns updated page text and current controls. If the reference is fillable, the tool reports that fill_control should be used instead.",
+    "Click a currently visible clickable control using its @ reference from the latest browser result. Links and scripted navigations that normally open a new tab are redirected into the current tab when possible. Returns the updated page-content view with inline interactive references.",
     {
       reference: {
         type: "string",
-        description: "Lowercase alphanumeric reference shown after @ in the latest browser result.",
+        description: "A clickable @ reference such as @a1 from the latest browser result.",
       },
     },
     ["reference"],
@@ -897,11 +926,11 @@ export const tools = [
   ),
   makeTool(
     "fill_control",
-    "Fill a currently visible text field using its @reference from the latest browser result, then press Enter. Returns updated page text and current controls. If the reference is clickable, the tool reports that click_control should be used instead.",
+    "Fill a currently visible text field using its @ reference from the latest browser result, then press Enter. Returns the updated page-content view with inline interactive references.",
     {
       reference: {
         type: "string",
-        description: "Lowercase alphanumeric reference shown after @ in the latest browser result.",
+        description: "A fillable @ reference such as @a1 from the latest browser result.",
       },
       value: {
         type: "string",
@@ -913,7 +942,7 @@ export const tools = [
   ),
   makeTool(
     "scroll_page",
-    "Scroll the focused or most relevant visible scrollable container (such as a modal or popup) by about 85% of its visible height, then return page text changes and current interactive controls with unique @references. Falls back to the page when no inner container can scroll. Direction defaults to down; use up to revisit the previous area.",
+    "Scroll the focused or most relevant visible scrollable container (such as a modal or popup) by about 85% of its visible height, then return the updated page-content view with inline interactive references. Falls back to the page when no inner container can scroll. Direction defaults to down; use up to revisit the previous area.",
     {
       direction: {
         type: "string",
