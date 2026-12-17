@@ -132,7 +132,10 @@ const getTextDelta = (previousText, currentText) => {
   };
 };
 
-const getViewportVisibleIndexes = (elements) => {
+const getViewportVisibleIndexes = (
+  elements,
+  includeClippedAncestors = true,
+) => {
   const isVisible = (element) => {
     const style = window.getComputedStyle(element);
     if (
@@ -168,32 +171,34 @@ const getViewportVisibleIndexes = (elements) => {
       return false;
     }
 
-    for (
-      let ancestor = element.parentElement;
-      ancestor;
-      ancestor = ancestor.parentElement
-    ) {
-      const ancestorStyle = window.getComputedStyle(ancestor);
-      const clipsX = ["hidden", "clip", "scroll", "auto"].includes(
-        ancestorStyle.overflowX,
-      );
-      const clipsY = ["hidden", "clip", "scroll", "auto"].includes(
-        ancestorStyle.overflowY,
-      );
-      if (!clipsX && !clipsY) {
-        continue;
-      }
-
-      const ancestorRect = ancestor.getBoundingClientRect();
-      const clipLeft = ancestorRect.left + ancestor.clientLeft;
-      const clipTop = ancestorRect.top + ancestor.clientTop;
-      const clipRight = clipLeft + ancestor.clientWidth;
-      const clipBottom = clipTop + ancestor.clientHeight;
-      if (
-        (clipsX && (rect.right <= clipLeft || rect.left >= clipRight)) ||
-        (clipsY && (rect.bottom <= clipTop || rect.top >= clipBottom))
+    if (includeClippedAncestors) {
+      for (
+        let ancestor = element.parentElement;
+        ancestor;
+        ancestor = ancestor.parentElement
       ) {
-        return false;
+        const ancestorStyle = window.getComputedStyle(ancestor);
+        const clipsX = ["hidden", "clip", "scroll", "auto"].includes(
+          ancestorStyle.overflowX,
+        );
+        const clipsY = ["hidden", "clip", "scroll", "auto"].includes(
+          ancestorStyle.overflowY,
+        );
+        if (!clipsX && !clipsY) {
+          continue;
+        }
+
+        const ancestorRect = ancestor.getBoundingClientRect();
+        const clipLeft = ancestorRect.left + ancestor.clientLeft;
+        const clipTop = ancestorRect.top + ancestor.clientTop;
+        const clipRight = clipLeft + ancestor.clientWidth;
+        const clipBottom = clipTop + ancestor.clientHeight;
+        if (
+          (clipsX && (rect.right <= clipLeft || rect.left >= clipRight)) ||
+          (clipsY && (rect.bottom <= clipTop || rect.top >= clipBottom))
+        ) {
+          return false;
+        }
       }
     }
 
@@ -354,6 +359,11 @@ const describePage = async (activePage) => {
             visibleWords.push(match[0]);
           }
         }
+      }
+
+      const hasVisiblePageText = visibleWords.length > 0;
+      if (!hasVisiblePageText && body.innerText.trim()) {
+        visibleWords.push(body.innerText.trim());
       }
 
       const controlsWithoutVisibleText = controls.filter(
@@ -557,7 +567,13 @@ const openUrl = async ({ url }) => {
 
 const getVisibleControls = async (activePage) => {
   const locator = activePage.locator(interactiveControlSelector);
-  const visibleIndexes = await locator.evaluateAll(getViewportVisibleIndexes);
+  let visibleIndexes = await locator.evaluateAll(getViewportVisibleIndexes);
+  if (visibleIndexes.length === 0) {
+    visibleIndexes = await locator.evaluateAll(
+      getViewportVisibleIndexes,
+      false,
+    );
+  }
   const controls = await locator.evaluateAll(
     (nodes, indexes) =>
       indexes.map((index) => {
