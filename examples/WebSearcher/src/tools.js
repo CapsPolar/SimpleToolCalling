@@ -10,6 +10,7 @@ const clickableControlSelector =
 const fillableControlSelector =
   'input:not([type="hidden"]):not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]), textarea, [role="searchbox"], [contenteditable="true"]';
 const interactiveControlSelector = `${clickableControlSelector}, ${fillableControlSelector}`;
+const controlCandidateSelector = "body *";
 let browser;
 let page;
 let previousPageText;
@@ -350,7 +351,7 @@ const describePage = async (activePage) => {
     },
     {
       controls: controls.map(({ element, ...control }) => control),
-      controlSelector: interactiveControlSelector,
+      controlSelector: controlCandidateSelector,
     },
   );
   const clipped = text.length > maxPageTextLength;
@@ -420,7 +421,39 @@ const waitForRenderedPage = async (activePage) => {
               rect.top < window.innerHeight
             );
           },
-        );
+        ) || Array.from(document.querySelectorAll("body *")).some((element) => {
+          const style = window.getComputedStyle(element);
+          const rect = element.getBoundingClientRect();
+          return (
+            (style.cursor === "pointer" ||
+              typeof element.onclick === "function" ||
+              element.hasAttribute("tabindex") ||
+              [
+                "button",
+                "link",
+                "menuitem",
+                "menuitemcheckbox",
+                "menuitemradio",
+                "option",
+                "tab",
+                "switch",
+                "checkbox",
+                "radio",
+              ].includes(element.getAttribute("role")) ||
+              Array.from(element.attributes).some(({ name }) =>
+                name.startsWith("on"),
+              )) &&
+            style.display !== "none" &&
+            style.visibility !== "hidden" &&
+            style.visibility !== "collapse" &&
+            rect.width > 0 &&
+            rect.height > 0 &&
+            rect.right > 0 &&
+            rect.bottom > 0 &&
+            rect.left < window.innerWidth &&
+            rect.top < window.innerHeight
+          );
+        });
       },
       interactiveControlSelector,
       { timeout: 10_000 },
@@ -532,7 +565,7 @@ const openUrl = async ({ url }) => {
 };
 
 const getVisibleControls = async (activePage) => {
-  const locator = activePage.locator(interactiveControlSelector);
+  const locator = activePage.locator(controlCandidateSelector);
   let visibleIndexes = await locator.evaluateAll(getViewportVisibleIndexes);
   if (visibleIndexes.length === 0) {
     visibleIndexes = await locator.evaluateAll(
@@ -541,52 +574,151 @@ const getVisibleControls = async (activePage) => {
     );
   }
   const controls = await locator.evaluateAll(
-    (nodes, indexes) =>
-      indexes.map((index) => {
-        const element = nodes[index];
+    (nodes, indexes) => {
+      const fillableTypes = new Set([
+        "hidden",
+        "button",
+        "submit",
+        "reset",
+        "checkbox",
+        "radio",
+        "file",
+      ]);
+      const clickableRoles = new Set([
+        "button",
+        "link",
+        "menuitem",
+        "menuitemcheckbox",
+        "menuitemradio",
+        "option",
+        "tab",
+        "switch",
+        "checkbox",
+        "radio",
+      ]);
+      const isFillable = (element) => {
         const type = element.getAttribute("type")?.toLowerCase();
+        return (
+          element instanceof HTMLTextAreaElement ||
+          element.isContentEditable ||
+          element.getAttribute("role") === "searchbox" ||
+          (element instanceof HTMLInputElement && !fillableTypes.has(type))
+        );
+      };
+      const isClickable = (element) => {
+        const role = element.getAttribute("role");
+        return (
+          element.matches(
+            'button, a[href], select, input[type="button"], input[type="submit"], input[type="reset"], input[type="checkbox"], input[type="radio"]',
+          ) ||
+          clickableRoles.has(role) ||
+          element.hasAttribute("tabindex") ||
+          typeof element.onclick === "function" ||
+          Array.from(element.attributes).some(({ name }) =>
+            name.startsWith("on"),
+          ) ||
+          window.getComputedStyle(element).cursor === "pointer"
+        );
+      };
+      const visibleElements = indexes.map((index) => ({
+        index,
+        element: nodes[index],
+      }));
+      const clickableElements = new Set(
+        visibleElements
+          .filter(({ element }) => isClickable(element))
+          .map(({ element }) => element),
+      );
+
+      return visibleElements.flatMap(({ index, element }) => {
+        const type = element.getAttribute("type")?.toLowerCase();
+        const fillable = isFillable(element);
+        let clickable = !fillable && clickableElements.has(element);
+        for (
+          let ancestor = element.parentElement;
+          clickable && ancestor && ancestor !== document.body;
+          ancestor = ancestor.parentElement
+        ) {
+          if (clickableElements.has(ancestor)) {
+            clickable = false;
+          }
+        }
+        if (!fillable && !clickable) {
+          return [];
+        }
+
         const label = [
           Array.from(element.labels || [])
             .map((item) => item.innerText.trim())
             .filter(Boolean)
             .join(" "),
           element.getAttribute("aria-label"),
+          element.querySelector("svg[aria-label]")?.getAttribute("aria-label"),
+          element
+            .getAttribute("aria-labelledby")
+            ?.split(/\s+/)
+            .map((id) => document.getElementById(id)?.innerText.trim())
+            .filter(Boolean)
+            .join(" "),
           element.getAttribute("placeholder"),
           element.innerText,
           ["button", "submit", "reset"].includes(type) ? element.value : "",
           element.getAttribute("title"),
+          element.querySelector("svg title")?.textContent,
+          element.querySelector("img[alt]")?.getAttribute("alt"),
+          element.getAttribute("alt"),
           element.getAttribute("name"),
         ]
           .map((candidate) => candidate?.replace(/\s+/g, " ").trim())
           .find(Boolean);
-        if (!label) {
-          return null;
-        }
 
-        return {
-          index,
-          fillable:
-            element instanceof HTMLTextAreaElement ||
-            element.isContentEditable ||
-            element.getAttribute("role") === "searchbox" ||
-            (element instanceof HTMLInputElement &&
-              ![
-                "hidden",
-                "button",
-                "submit",
-                "reset",
-                "checkbox",
-                "radio",
-                "file",
-              ].includes(type)),
-          text: label.slice(0, 200),
-        };
-      }),
+        let context = "";
+        if (!label) {
+          for (
+            let ancestor = element.parentElement, depth = 0;
+            ancestor && ancestor !== document.body && depth < 3;
+            ancestor = ancestor.parentElement, depth++
+          ) {
+            const siblings = Array.from(ancestor.children)
+              .filter((sibling) => sibling !== element)
+              .map((sibling) => sibling.innerText?.replace(/\s+/g, " ").trim())
+              .filter((text) => text && text.length <= 80);
+            if (siblings.length > 0) {
+              context = siblings[0];
+              break;
+            }
+          }
+        }
+        const isIcon =
+          element.matches("svg, img") ||
+          element.querySelector("svg, img") !== null;
+        const fallbackLabel = [
+          fillable
+            ? "Unlabeled fillable field"
+            : isIcon
+              ? "Unlabeled clickable icon"
+              : "Unlabeled clickable control",
+          context ? `near "${context}"` : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
+
+        return [
+          {
+            index,
+            fillable,
+            text: (label || fallbackLabel).slice(0, 200),
+          },
+        ];
+      });
+    },
     visibleIndexes,
   );
-  const elements = await locator.elementHandles();
-  return controls.filter(Boolean).map((control, visibleIndex) => {
-    const element = elements[control.index];
+  const elements = await Promise.all(
+    controls.map(({ index }) => locator.nth(index).elementHandle()),
+  );
+  return controls.map((control, visibleIndex) => {
+    const element = elements[visibleIndex];
     if (!element) {
       throw new Error(
         "The page changed while capturing its controls. Use the latest browser result and try again.",
