@@ -7,6 +7,7 @@ import { tools } from "./tools.js";
 class WebSearcherChat extends CompatibilityChatWithTools {
   getSystemPrompt() {
     return `${super.getSystemPrompt()}
+    Use your tools to complete the given task yourself
     Never built direct actioning url to do action (eg: never make up url: https://youtube.com/q="ai") instead open the base url (eg: https://youtube.com) then use your tools to navigate and do actions on the page
     `;
   }

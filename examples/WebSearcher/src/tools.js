@@ -1034,7 +1034,7 @@ const makeTool = (name, description, properties, required, executor) => ({
 export const tools = [
   makeTool(
     "open_url",
-    "Open an HTTP(S) URL in the visible browser and return the page title, URL, status, and a single page-content view with inline references for visible interactive controls.",
+    "Open an HTTP(S) URL in the visible browser and return the page title, URL, status, and a single page-content view with inline references for visible interactive controls. Use the site or page URL the user asked to visit; do not construct search-result URLs or invent URLs to perform page actions. Navigate and search by using the controls exposed in the browser results.",
     {
       url: {
         type: "string",
@@ -1046,11 +1046,13 @@ export const tools = [
   ),
   makeTool(
     "click_control",
-    "Click a currently visible clickable control using its @ reference from the latest browser result. Links and scripted navigations that normally open a new tab are redirected into the current tab when possible. Returns the updated page-content view with inline interactive references.",
+    "Click a currently visible clickable control using the exact @ reference from the latest browser result. Copy only the token shown in a [clickable @...] entry (for example, \"@a1\"); never add a label, guess, explanation, or parenthetical text. If the reference is stale or rejected, use the references from the latest result rather than retrying it. Inspect the returned page result before making another control call. Links and scripted navigations that normally open a new tab are redirected into the current tab when possible. Returns the updated page-content view with inline interactive references.",
     {
       reference: {
         type: "string",
-        description: "A clickable @ reference such as @a1 from the latest browser result.",
+        pattern: "^@a[a-z0-9]+$",
+        description:
+          "Copy only the exact @ reference token from a [clickable @...] entry in the latest browser result, e.g. @a1. Do not append a label or explanation.",
       },
     },
     ["reference"],
@@ -1058,11 +1060,13 @@ export const tools = [
   ),
   makeTool(
     "fill_control",
-    "Fill a currently visible text field using its @ reference from the latest browser result, then press Enter. Returns the updated page-content view with inline interactive references.",
+    "Fill a currently visible text field using the exact @ reference from the latest browser result, then press Enter. Copy only the token shown in a [fillable @...] entry (for example, \"@a1\"); never add a label, guess, explanation, or parenthetical text. Use only a fillable reference, never a clickable one. If the field is not visible yet (for example, behind a search icon), click the relevant [clickable @...] control first, inspect the updated page result, and then fill the newly shown field. If the reference is stale or rejected, use the references from the latest result rather than retrying it. Returns the updated page-content view with inline interactive references.",
     {
       reference: {
         type: "string",
-        description: "A fillable @ reference such as @a1 from the latest browser result.",
+        pattern: "^@a[a-z0-9]+$",
+        description:
+          "Copy only the exact @ reference token from a [fillable @...] entry in the latest browser result, e.g. @a1. Do not append a label or explanation.",
       },
       value: {
         type: "string",
