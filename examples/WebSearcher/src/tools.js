@@ -248,35 +248,6 @@ const describePage = async (activePage) => {
           }
         }
 
-        for (
-          let ancestor = element;
-          ancestor;
-          ancestor = ancestor.parentElement
-        ) {
-          const style = window.getComputedStyle(ancestor);
-          const clipsX = ["hidden", "clip", "scroll", "auto"].includes(
-            style.overflowX,
-          );
-          const clipsY = ["hidden", "clip", "scroll", "auto"].includes(
-            style.overflowY,
-          );
-          if (!clipsX && !clipsY) {
-            continue;
-          }
-
-          const ancestorRect = ancestor.getBoundingClientRect();
-          const clipLeft = ancestorRect.left + ancestor.clientLeft;
-          const clipTop = ancestorRect.top + ancestor.clientTop;
-          const clipRight = clipLeft + ancestor.clientWidth;
-          const clipBottom = clipTop + ancestor.clientHeight;
-          if (
-            (clipsX && (rect.right <= clipLeft || rect.left >= clipRight)) ||
-            (clipsY && (rect.bottom <= clipTop || rect.top >= clipBottom))
-          ) {
-            return false;
-          }
-        }
-
         return true;
       };
 
@@ -359,11 +330,6 @@ const describePage = async (activePage) => {
             visibleWords.push(match[0]);
           }
         }
-      }
-
-      const hasVisiblePageText = visibleWords.length > 0;
-      if (!hasVisiblePageText && body.innerText.trim()) {
-        visibleWords.push(body.innerText.trim());
       }
 
       const controlsWithoutVisibleText = controls.filter(
